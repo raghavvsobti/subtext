@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Subtext</string>
+    <string name="share_label">Read chat with Subtext</string>
+    <string name="reader_label">Subtext chat reader</string>
+    <string name="reader_desc">Reads the messages visible in the open chat when you tap Reply on the Subtext keyboard. The text goes to the Claude API with your own key to write reply suggestions. Subtext skips password fields and banking apps.</string>
+</resources>

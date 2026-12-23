@@ -1,0 +1,45 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+android {
+    namespace = "app.subtext"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "app.subtext"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 26   // CI passes 1000 + its run number
+        versionName = "4.3"
+    }
+    // The release key stays off GitHub. keystore.properties holds storeFile, storePassword, keyAlias and keyPassword.
+    // Without it, release builds are signed with your local debug key.
+    val keyFile = rootProject.file("keystore.properties")
+    val keys = Properties().apply { if (keyFile.exists()) keyFile.inputStream().use { load(it) } }
+    signingConfigs {
+        if (keyFile.exists()) create("release") {
+            storeFile = rootProject.file(keys.getProperty("storeFile"))
+            storePassword = keys.getProperty("storePassword")
+            keyAlias = keys.getProperty("keyAlias")
+            keyPassword = keys.getProperty("keyPassword")
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName(if (keyFile.exists()) "release" else "debug")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    lint { abortOnError = false }
+}
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FF5C8A</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+    <style name="ShareTheme" parent="android:Theme.Material.Dialog.NoActionBar">
+        <item name="android:colorAccent">#FF5C8A</item>
+    </style>
+    <color name="bg">#101216</color>
+    <color name="icon_bg">#15171C</color>
+</resources>
