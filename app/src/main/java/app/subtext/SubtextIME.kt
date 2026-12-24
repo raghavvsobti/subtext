@@ -294,6 +294,7 @@ class SubtextIME : InputMethodService() {
         spellOpen()
         clearTaps()
         sysSuggest = null
+        if (Store.flag(this, "otp")) OtpListener.wake(this)
         if (Store.flag(this, "shots") && Shots.allowed(this)) {
             scanShots()
             if (!shotWatching) try {
@@ -342,6 +343,7 @@ class SubtextIME : InputMethodService() {
                 v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS && v != InputType.TYPE_TEXT_VARIATION_URI &&
                 v != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         pad = NumPad.typeFor(t)
+        padRow = false
         board = if (numericField) Board.NUM else Board.LETTERS
         if (shift != 2) shift = 0
         buildChips()
@@ -367,12 +369,15 @@ class SubtextIME : InputMethodService() {
         if (android.os.SystemClock.uptimeMillis() - ownAt > 450) {
             clearTaps()
             lastFix = null; lastGlide = null; pendingSpace = false; sysSuggest = null
+            if (numericField) applyBar()   // an emptied box gets its paste offer back
             showWords()
         }
     }
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         try {
+            // Copied while the number pad is open: offer it at once.
+            main.post { if (root != null && numericField && isInputViewShown) { applyBar(); showWords() } }
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
             val sensitive = clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
@@ -502,12 +507,54 @@ class SubtextIME : InputMethodService() {
     private fun applyBar() {
         val plain = secure || numericField
         aiBox.visibility = if (plain) View.GONE else View.VISIBLE
-        // Masked code boxes still get the one-tap code.
-        wordRow.visibility = if (plain && otpFor() == null) View.GONE else View.VISIBLE
+        // Number and masked boxes still get the one-tap code. Number boxes also get what you last copied.
+        val offer = plain && (otpFor() != null || clipFor() != null)
+        if (offer && numericField) padRow = true
+        wordRow.visibility = if (plain && !offer && !padRow) View.GONE else View.VISIBLE
+        barToggle.visibility = if (plain) View.GONE else View.VISIBLE
         refreshStrip()
     }
 
     /** A fresh code worth offering here: the box is empty or nearly so. */
+    private class Copied(val text: String, val id: String, val hidden: Boolean)
+
+    /** Set once the offer row has shown in this box, so it does not vanish while you type. */
+    private var padRow = false
+    private var clipShown: Copied? = null
+
+    /** The last thing copied, when it is recent and fits this number box. Read here, shown here, never stored. */
+    private fun clipFor(): Copied? {
+        val type = pad ?: return null
+        if (board != Board.NUM) return null
+        return try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val d = cm.primaryClipDescription ?: return null
+            val id = d.timestamp.toString()
+            if (d.timestamp > 0 && System.currentTimeMillis() - d.timestamp > 60 * 60 * 1000L) return null
+            if (id == Store.str(this, "clip_done")) return null
+            val ic = currentInputConnection
+            if (!ic?.getTextBeforeCursor(1, 0).isNullOrEmpty() || !ic?.getTextAfterCursor(1, 0).isNullOrEmpty()) return null
+            val raw = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() ?: return null
+            val hidden = d.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
+            NumPad.fit(type, raw)?.let { Copied(it, id, hidden) }
+        } catch (e: Exception) { null }
+    }
+
+    /** Types a short code as key presses, so split boxes (one digit per box) fill too. */
+    private fun typeDigits(code: String) {
+        var d = 0L
+        for (ch in code) {
+            main.postDelayed({ sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_0 + (ch - '0')) }, d)
+            d += 45
+        }
+    }
+
+    private fun insertClip(c: Copied) {
+        val ic = currentInputConnection ?: return
+        if (pad == NumPad.Type.PLAIN && c.text.length in 4..8) typeDigits(c.text) else ic.commitText(c.text, 1)
+        main.postDelayed({ applyBar(); showWords() }, 400)
+    }
+
     private fun otpFor(): Otp.Code? {
         if (!Store.flag(this, "otp")) return null
         val c = Otp.fresh() ?: return null
@@ -599,12 +646,7 @@ class SubtextIME : InputMethodService() {
         val numeric = ((currentInputEditorInfo?.inputType ?: 0) and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
         val empty = ic.getTextBeforeCursor(1, 0).isNullOrEmpty()
         if (numeric && empty) {
-            // Key presses one by one, so split boxes (one digit per box) fill too.
-            var d = 0L
-            for (ch in c.code) {
-                main.postDelayed({ sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_0 + (ch - '0')) }, d)
-                d += 45
-            }
+            typeDigits(c.code)
         } else ic.commitText(c.code, 1)
         lastFix = null; lastGlide = null; pendingSpace = false
         main.postDelayed({ applyBar(); showWords() }, 400)
@@ -1219,7 +1261,7 @@ class SubtextIME : InputMethodService() {
         val clip = try { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip } catch (e: Exception) { null }
         val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() ?: "" else ""
         if (text.isEmpty()) { say("The clipboard is empty. Hold 📋 for clipboard history."); return }
-        insert(text, false)
+        insert(pad?.let { NumPad.fit(it, text) } ?: text, false)
     }
 
     private fun insert(text: String, replaceAll: Boolean) {
@@ -1394,8 +1436,19 @@ class SubtextIME : InputMethodService() {
             if (root != null) refreshStrip() // ✦ still flips to the AI actions
             return
         }
-        if (otp != null) {
-            val labels = listOf("🔑 " + otp.code, otp.from, "✕")
+        val copied = clipFor()?.takeIf { it.text != otp?.code }
+        clipShown = copied
+        // A copied number is often long, so it gets most of the row.
+        val wide = otp == null && copied != null
+        for ((i, t) in wordSlots.withIndex()) {
+            val lp = t.layoutParams as LinearLayout.LayoutParams
+            val w = if (wide) listOf(2.4f, 0.9f, 0.5f)[i] else if (copied != null) listOf(1.2f, 1.4f, 0.4f)[i] else 1f
+            if (lp.weight != w) { lp.weight = w; t.layoutParams = lp }
+        }
+        if (otp != null || copied != null) {
+            val clipText = copied?.let { if (it.hidden) "•".repeat(it.text.length.coerceAtMost(8)) else it.text }
+            val labels = if (otp == null) listOf("Paste $clipText", "Copied", "✕")
+                else listOf("🔑 " + otp.code, if (clipText != null) "Paste $clipText" else otp.from, "✕")
             for ((i, t) in wordSlots.withIndex()) {
                 t.text = labels[i]
                 t.typeface = if (i == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
@@ -1470,8 +1523,20 @@ class SubtextIME : InputMethodService() {
 
     private fun pickWord(i: Int) {
         mark()
-        otpShown?.let {
-            when (i) { 0 -> insertOtp(it); 2 -> { Otp.markUsed(it.code); applyBar(); showWords() } }
+        val clip = clipShown
+        val otp = otpShown
+        if (otp != null || clip != null) {
+            when {
+                i == 2 -> {
+                    otp?.let { Otp.markUsed(it.code) }
+                    clip?.let { Store.setStr(this, "clip_done", it.id) }
+                    padRow = false
+                    applyBar(); showWords()
+                }
+                i == 0 && otp != null -> insertOtp(otp)
+                clip != null -> insertClip(clip)
+                otp != null -> insertOtp(otp)
+            }
             return
         }
         if (shotShown) {
@@ -1586,7 +1651,7 @@ class SubtextIME : InputMethodService() {
     }
 
     private val mediaHost = object : MediaPanel.Host {
-        override fun close() { board = Board.LETTERS; buildKeys(); updateCaps() }
+        override fun close() { board = if (numericField) Board.NUM else Board.LETTERS; buildKeys(); updateCaps() }
         override fun searchGifs() = startGifSearch()
         override fun commit(text: String) {
             lastFix = null; lastGlide = null; pendingSpace = false
@@ -1667,7 +1732,7 @@ class SubtextIME : InputMethodService() {
         }
         override fun onShift() = tapShift()
         override fun onSwitch(target: String) {
-            board = when (target) { "sym1" -> Board.SYM1; "sym2" -> Board.SYM2; "emoji" -> Board.EMOJI; else -> Board.LETTERS }
+            board = if (numericField && target != "emoji" && gifSearch == null) Board.NUM else when (target) { "sym1" -> Board.SYM1; "sym2" -> Board.SYM2; "emoji" -> Board.EMOJI; else -> Board.LETTERS }
             buildKeys()
             updateCaps()
         }
