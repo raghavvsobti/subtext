@@ -38,7 +38,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     lint { abortOnError = false }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
+    }
 }
 dependencies {
     testImplementation("junit:junit:4.13.2")
