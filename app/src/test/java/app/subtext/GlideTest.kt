@@ -17,7 +17,7 @@ class GlideTest {
             cx[ch - 'a'] = (row.second + i + 0.5f) * keyW
             cy[ch - 'a'] = (r + 0.5f) * keyH
         }
-        if (!Glide.ready) Glide.load(File("src/main/assets/words.txt").readLines().asSequence())
+        TestWords.load()
     }
 
     /** A sloppy human-like swipe: noisy key hits, rounded corners, jitter. */
@@ -45,7 +45,8 @@ class GlideTest {
     private fun accuracy(weight: Float, noise: Float): Pair<Double, Double> {
         Glide.freqWeight = weight
         val rnd = Random(7)
-        val words = File("src/main/assets/words.txt").readLines().take(4000).map { it.substringBefore(' ') }
+        Glide.hindi = 0.05f
+        val words = File("src/main/assets/words.txt").readLines().map { it.split(' ') }.sortedByDescending { it[1].toFloat() }.take(4000).map { it[0] }
             .filter { w -> w.filter { it in 'a'..'z' }.toSet().size >= 2 }
         var top1 = 0; var top3 = 0
         for (w in words) {
@@ -74,10 +75,11 @@ class GlideTest {
 
 class SpellTest {
     init {
-        Glide.load(Hinglish.lines() + java.io.File("src/main/assets/words.txt").readLines().asSequence(), "en+hi")
+        TestWords.load()
     }
 
     @org.junit.Test fun fixesSlipsAndLeavesHinglishAlone() {
+        Glide.hindi = 0.35f
         val none: (String) -> Boolean = { false }
         val out = StringBuilder()
         for ((typo, want) in listOf("taht" to "that", "hrllo" to "hello", "tommorow" to null, "becuase" to "because", "frend" to "friend",
@@ -169,8 +171,7 @@ class SmartTest {
         for ((r, row) in rows.withIndex()) for ((i, ch) in row.first.withIndex()) {
             cx[ch - 'a'] = (row.second + i + 0.5f) * 100f; cy[ch - 'a'] = (r + 0.5f) * 140f
         }
-        if (Glide.tag != "en+hi") Glide.load(Hinglish.lines() + java.io.File("src/main/assets/words.txt").readLines().asSequence(), "en+hi")
-        if (!Pairs.ready) Pairs.load(java.io.File("src/main/assets/pairs.txt").readLines().asSequence())
+        TestWords.load()
     }
 
     /** Taps for each typed letter. `lean` moves a tap toward another key, as a hurried thumb does. */
@@ -194,11 +195,9 @@ class SmartTest {
     }
 
     @org.junit.Test fun contextHelps() {
-        org.junit.Assert.assertEquals("than", Pairs.confusedFor("more", "then"))
-        org.junit.Assert.assertEquals("there", Pairs.confusedFor("is", "their"))
-        org.junit.Assert.assertEquals("it's", Pairs.confusedFor("think", "its"))
-        org.junit.Assert.assertNull(Pairs.confusedFor("over", "their"))
-        org.junit.Assert.assertNull(Pairs.confusedFor("and", "their"))
+        for ((a, b) in listOf("this is more then enough" to "this is more than enough", "is their anyone home" to "is there anyone home",
+            "their house and their car" to "their house and their car", "it was required go be sent" to "it was required to be sent"))
+            assertEquals(b, Fixer.text(a, Fixer.Env()).text)
         org.junit.Assert.assertEquals("you", Glide.complete("yo", 3, "thank").first())
         val p = Pairs.predict("i'm", 3)
         println("SMART predict i'm=$p  how=${Pairs.predict("how", 3)}  thank=${Pairs.predict("thank", 3)}")

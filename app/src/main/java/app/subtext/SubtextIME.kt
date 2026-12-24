@@ -17,6 +17,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
@@ -357,6 +358,7 @@ class SubtextIME : InputMethodService() {
         super.onFinishInputView(finishingInput)
         if (wordsDirty) { wordsDirty = false; Store.setUserWords(this, userWords) }
         if (shotWatching) { try { contentResolver.unregisterContentObserver(shotObserver) } catch (e: Exception) { }; shotWatching = false; main.removeCallbacks(shotScan) }
+        if (langDirty) { langDirty = false; Store.setStr(this, "hindi_prior", langNow.toString()) }
         if (pairsDirty) { pairsDirty = false; Store.setUserPairs(this, Pairs.mineSnapshot()) }
         if (smsWatching) { try { contentResolver.unregisterContentObserver(smsObserver) } catch (e: Exception) { }; smsWatching = false }
     }
@@ -413,16 +415,11 @@ class SubtextIME : InputMethodService() {
         // Its own thread: the shared one may be busy waiting for an AI answer.
         Thread {
             try {
-                assets.open("words.txt").bufferedReader().useLines { en ->
-                    Glide.load(if (tag == "en") en else Hinglish.lines() + en, tag)
-                }
-                Glide.protect = if (tag == "en") emptySet() else Hinglish.lines().map { it.substringBefore(' ') }.toHashSet()
+                Brain.load(tag) { assets.open(it) }
+                Pairs.setMine(Store.userPairs(this))
+                Proper.setMine(Store.userNames(this))
                 dictError = null
             } catch (e: Throwable) { dictError = e.javaClass.simpleName + " " + (e.message ?: "") }
-            if (!Pairs.ready) try {
-                assets.open("pairs.txt").bufferedReader().useLines { Pairs.load(it) }
-                Pairs.setMine(Store.userPairs(this))
-            } catch (e: Throwable) { }
             main.post {
                 wordsLoading = false
                 dictError?.let { Diag.field = "Dictionary failed to load: $it"; say("The dictionary failed to load: $it", bad) }
@@ -933,6 +930,7 @@ class SubtextIME : InputMethodService() {
         if (needLines && parsed.lines.isEmpty()) { say("No messages found on this screen. Open a chat, or share a screenshot to Subtext.", warn); return null }
 
         val depth = Store.num(this, "depth", 1).coerceIn(0, 2)
+        learnContact(parsed.title)
         val mk = if (Store.flag(this, "usemem")) Store.memKey(pkg, parsed.title) else null
         val voice = Store.voice(this).filter { it.length <= 90 }.takeLast(listOf(4, 8, 14)[depth])
         return Ctx(pkg, parsed, mk, Store.memory(this, mk), voice, p, key, model, Store.str(this, "about"),
@@ -1384,10 +1382,8 @@ class SubtextIME : InputMethodService() {
     private fun glideOk() = board == Board.LETTERS && wordsOn && Glide.ready && Store.flag(this, "glide")
 
     private fun styled(w: String): String = when {
-        w == "i" || w.startsWith("i'") -> "I" + w.substring(1)
         shift == 2 -> w.uppercase()
-        shift == 1 -> w.replaceFirstChar { it.uppercase() }
-        else -> w
+        else -> shown(w, shift == 1)
     }
 
     /** The letters right before the cursor. */
@@ -1404,7 +1400,7 @@ class SubtextIME : InputMethodService() {
         val mine = userWords.entries.filter { it.value >= 2 && it.key.length > low.length && it.key.startsWith(low) }
             .sortedByDescending { it.value }.map { it.key }
         val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: ""
-        val prev = prevWord(before.dropLast(p.length))
+        val prev = Fixer.prevTwo(before.dropLast(p.length))
         return (mine + Glide.complete(p, 3, prev)).distinct().take(3)
     }
 
@@ -1472,7 +1468,7 @@ class SubtextIME : InputMethodService() {
                 val p = prefix()
                 if (p.isNotEmpty()) {
                     val cap = p[0].isUpperCase()
-                    list = completions(p).map { w -> if (w == "i" || w.startsWith("i'")) "I" + w.substring(1) else if (cap) w.replaceFirstChar { it.uppercase() } else w }
+                    list = completions(p).map { shown(it, cap) }
                     // What space is about to do, shown before it happens: your word on the left, the fix in bold.
                     val before = currentInputConnection?.getTextBeforeCursor(48, 0)?.toString() ?: ""
                     val head = before.dropLast(p.length)
@@ -1487,9 +1483,7 @@ class SubtextIME : InputMethodService() {
                     val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: ""
                     if (before.endsWith(" ") && before.isNotBlank()) {
                         val pw = prevWord(before)
-                        if (pw != null) list = Pairs.predict(pw, 3).map { w ->
-                            if (w == "i" || w.startsWith("i'")) "I" + w.substring(1) else if (shift > 0) w.replaceFirstChar { it.uppercase() } else w
-                        }
+                        if (pw != null) list = Pairs.predict(pw, 3).map { shown(it, shift > 0) }
                     }
                 }
             }
@@ -1508,8 +1502,23 @@ class SubtextIME : InputMethodService() {
         val before = currentInputConnection?.getTextBeforeCursor(26, 0)?.toString() ?: return
         var i = before.length
         while (i > 0 && before[i - 1].isLetter()) i--
-        val w = before.substring(i).lowercase()
+        val raw = before.substring(i)
+        val w = raw.lowercase()
         if (w.length !in 2..20 || (i > 0 && !before[i - 1].isWhitespace())) return
+        Glide.entry(w)?.let { e ->
+            // Which language this user leans to, so the first word of a message is read the right way.
+            if ((e.fe > 0f) != (e.fh > 0f) || Math.abs(e.fe - e.fh) > 1f) {
+                langNow = (langNow ?: hindiPrior).let { it + 0.02f * ((if (e.fh > e.fe) 0.9f else 0.08f) - it) }
+                langDirty = true
+            }
+        }
+        // A word you capitalise mid-sentence twice, and no dictionary has, is a name. From then on it gets its capital by itself.
+        if (raw.length >= 3 && raw[0].isUpperCase() && raw.drop(1).all { it.isLowerCase() } && !Glide.known(w) && !Proper.isName(w) &&
+            before.substring(0, i).trimEnd().let { it.isNotEmpty() && it.last() !in ".!?\n:" }) {
+            val n = (nameSeen[w] ?: 0) + 1
+            nameSeen[w] = n
+            if (n >= 2) learnNames(listOf(raw))
+        }
         // Unknown words could be typos. They join your words only when you undo a correction or pick them.
         if (!Glide.known(w) && (userWords[w] ?: 0) < 3 && !(spellTrust && spellCache[w]?.first == true)) return
         // Words autocorrect would normally fix are not counted, or a few uncorrected typos would switch the fix off.
@@ -1519,6 +1528,35 @@ class SubtextIME : InputMethodService() {
         userWords[w] = seen + 1
         wordsDirty = true
         prevWord(before.substring(0, i))?.let { if (Pairs.learn(it, w)) pairsDirty = true }
+    }
+
+    private var langNow: Float? = null
+    private var langDirty = false
+    private val nameSeen = HashMap<String, Int>()
+
+    private fun learnNames(names: List<String>) {
+        val old = Store.userNames(this)
+        val new = names.filter { it.lowercase() !in old && !Proper.isName(it.lowercase()) }
+        if (new.isEmpty()) return
+        val m = LinkedHashMap(old)
+        for (x in new) m[x.lowercase()] = x
+        Store.setUserNames(this, m)
+        Proper.setMine(m)
+    }
+
+    /** The person you are chatting with is a name too. Words with an everyday meaning, like "Mom" or "Office", are left out. */
+    private fun learnContact(title: String) {
+        val parts = title.trim().split(Regex("\\s+"))
+        if (parts.size > 4) return
+        learnNames(parts.filter { x -> x.length in 3..16 && x[0].isUpperCase() && x.drop(1).all { it in 'a'..'z' } && (!Glide.known(x.lowercase()) || Proper.contactName(x.lowercase())) })
+    }
+
+    /** A dictionary word the way it should be written here. */
+    private fun shown(w: String, cap: Boolean): String = when {
+        w == "i" || w.startsWith("i'") -> "I" + w.substring(1)
+        namesOn && Proper.form(w) != null -> Proper.form(w)!!
+        cap -> w.replaceFirstChar { it.uppercase() }
+        else -> w
     }
 
     private fun pickWord(i: Int) {
@@ -1603,7 +1641,9 @@ class SubtextIME : InputMethodService() {
         val v = keys ?: return
         val ic = currentInputConnection ?: return
         val (cx, cy) = v.letterCenters()
-        val found = Glide.decode(xs, ys, count, cx, cy, v.letterWidth)
+        val head = ic.getTextBeforeCursor(90, 0)?.toString() ?: ""
+        Glide.hindi = if (Store.flag(this, "hinglish")) Glide.hindiShare(head, hindiPrior) else 0f
+        val found = Glide.decode(xs, ys, count, cx, cy, v.letterWidth, Fixer.prevTwo(head))
         if (found.isEmpty()) return
         val words = found.map { styled(it) }
         val before = ic.getTextBeforeCursor(1, 0)
@@ -1798,8 +1838,15 @@ class SubtextIME : InputMethodService() {
         count = { userWords[it] ?: 0 },
         sysValid = { spellTrust && spellCache[it]?.first == true },
         sysFix = { if (spellTrust) spellCache[it]?.second else null },
-        hinglish = Store.flag(this, "hinglish")
+        hinglish = Store.flag(this, "hinglish"),
+        hindi = hindiPrior,
+        names = namesOn
     )
+
+    private val namesOn get() = Store.flag(this, "names")
+
+    /** Where this user sits between English and Hindi. Moves a little with every finished word. */
+    private val hindiPrior: Float get() = langNow ?: (Store.str(this, "hindi_prior").toFloatOrNull() ?: 0.35f).also { langNow = it }
 
     private fun wholeText(): String? =
         currentInputConnection?.getExtractedText(ExtractedTextRequest(), 0)?.takeIf { it.startOffset == 0 }?.text?.toString()
@@ -1900,26 +1947,34 @@ class SubtextIME : InputMethodService() {
         showWords()
     }
 
-    /** Fixes a rare short word once the word after it shows what was meant: "cor example" to "for example". */
+    /** Fixes the word before the last one when the new word shows what was meant: "required go be" to "required to be". */
     private fun retroFix() {
         val ic = currentInputConnection ?: return
-        val before = ic.getTextBeforeCursor(60, 0)?.toString() ?: return
-        val m = Regex("(^|[^A-Za-z'])([A-Za-z]{2,4}) ([A-Za-z']+) $").find(before) ?: return
-        val w1 = m.groupValues[2]
-        val w2 = m.groupValues[3]
-        if ((userWords[w1.lowercase()] ?: 0) >= 2) return
-        val start = m.groups[2]!!.range.first
-        val head = before.substring(0, start)
-        val sentenceStart = head.trimEnd().let { it.isEmpty() || it.last() in ".!?\n" }
-        if (w1[0].isUpperCase() && !sentenceStart) return
-        var r = Glide.retro(prevWord(head), w1, w2) ?: return
-        if (w1[0].isUpperCase()) r = r.replaceFirstChar { it.uppercase() }
-        val tail = "$w1 $w2 "
+        val before = ic.getTextBeforeCursor(120, 0)?.toString() ?: return
+        if (!before.endsWith(" ")) return
+        val (old, new) = Fixer.back(before.dropLast(1), fixEnv()) ?: return
         ic.beginBatchEdit()
-        ic.deleteSurroundingText(tail.length, 0)
-        ic.commitText("$r $w2 ", 1)
+        ic.deleteSurroundingText(old.length + 1, 0)
+        ic.commitText("$new ", 1)
         ic.endBatchEdit()
-        lastFix = Triple("$w1 $w2", "$r $w2", " ")
+        lastFix = Triple(old, new, " ")
+    }
+
+    /** Puts capitals on a name of several words once its last word is typed: "burj khalifa", "asha sharma". */
+    private fun capPhrase(ic: InputConnection): Pair<String, String>? {
+        val before = ic.getTextBeforeCursor(90, 0)?.toString() ?: return null
+        val tail = Regex("[A-Za-z']+(?: [A-Za-z']+){1,4}$").find(before) ?: return null
+        if (tail.range.first > 0 && !before[tail.range.first - 1].isWhitespace()) return null
+        val cased = Proper.apply(tail.value) { (userWords[it] ?: 0) >= Fixer.KEEP || undone.containsKey(it) }
+        if (cased == tail.value || cased.length != tail.value.length) return null
+        var i = tail.value.indices.first { cased[it] != tail.value[it] }
+        while (i > 0 && tail.value[i - 1] != ' ') i--
+        val old = tail.value.substring(i); val new = cased.substring(i)
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(old.length, 0)
+        ic.commitText(new, 1)
+        ic.endBatchEdit()
+        return old to new
     }
 
     private fun space() {
@@ -1934,18 +1989,20 @@ class SubtextIME : InputMethodService() {
         } else {
             val finished = prefix()
             sysSuggest = null
-            val fixed = fixWord()
+            var fixed = fixWord()
+            if (fixOk && namesOn && finished.isNotEmpty()) {
+                val typed = fixed?.first
+                capPhrase(ic)?.let { (old, new) ->
+                    // The undo must bring back what was typed, before any correction of the last word.
+                    fixed = (if (typed != null && old.endsWith(fixed!!.second)) old.removeSuffix(fixed!!.second) + typed else old) to new
+                }
+            }
             clearTaps()
             if (fixed == null && finished.length >= 3) spellAsk(finished)
-            // A real word that may be the wrong one, like "more then": offer the likely one in the strip.
-            if (fixed == null && fixOk && finished.isNotEmpty()) {
-                val b = ic.getTextBeforeCursor(60, 0)?.toString() ?: ""
-                Pairs.confusedFor(prevWord(b.dropLast(finished.length + 1)), finished.lowercase())?.let { sysSuggest = finished.lowercase() to it }
-            }
             if (fixed == null && wordsOn && lastGlide == null) learnWord()
             lastFix = null
             ic.commitText(" ", 1)
-            if (fixed != null) lastFix = Triple(fixed.first, fixed.second, " ")
+            fixed?.let { lastFix = Triple(it.first, it.second, " ") }
             lastSpaceAt = now
         }
         if (lastFix == null && fixOk) retroFix()

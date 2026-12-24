@@ -14,9 +14,7 @@ class TypingSim {
         for ((r, row) in rows.withIndex()) for ((i, ch) in row.first.withIndex()) {
             cx[ch - 'a'] = (row.second + i + 0.5f) * keyW; cy[ch - 'a'] = (r + 0.5f) * rowH
         }
-        Glide.load(Hinglish.lines() + java.io.File("src/main/assets/words.txt").readLines().asSequence(), "en+hi")
-        Glide.protect = Hinglish.lines().map { it.substringBefore(' ') }.toHashSet()
-        if (!Pairs.ready) Pairs.load(java.io.File("src/main/assets/pairs.txt").readLines().asSequence())
+        TestWords.load()
     }
 
     private fun keyAt(x: Float, y: Float): Char {
@@ -53,7 +51,7 @@ class TypingSim {
     fun run(sigma: Float, n: Int, useTaps: Boolean): String {
         val rnd = Random(11)
         val words = java.io.File("src/main/assets/words.txt").readLines().map { it.split(' ') }
-            .filter { p -> p[0].length >= 2 && p[0].all { it in 'a'..'z' } }
+            .filter { p -> p[0].length >= 2 && p[1].toFloat() > 0f && p[0].all { it in 'a'..'z' } }
         val cum = DoubleArray(words.size)
         var acc = 0.0
         for ((i, p) in words.withIndex()) { acc += Math.pow(10.0, p[1].toDouble()); cum[i] = acc }
@@ -84,7 +82,7 @@ class TypingSim {
     fun rareKept(sigma: Float): String {
         val rnd = Random(5)
         val rare = java.io.File("src/main/assets/words.txt").readLines().map { it.split(' ') }
-            .filter { p -> p[1].toFloat() < 4.4f && p[0].length in 2..9 && p[0].all { it in 'a'..'z' } }.map { it[0] }.shuffled(rnd).take(4000)
+            .filter { p -> p[1].toFloat() in 1f..4.4f && p.size == 2 && p[0].length in 2..9 && p[0].all { it in 'a'..'z' } }.map { it[0] }.shuffled(rnd).take(4000)
         var clean = 0; var changed = 0
         for (w in rare) {
             val t = type(w, rnd, sigma)
@@ -98,6 +96,7 @@ class TypingSim {
     private fun num(x: String, k: String) = Regex("$k=?:? ?([0-9.]+)").find(x)!!.groupValues[1].toFloat()
 
     @org.junit.Test fun report() {
+        Glide.hindi = 0.35f
         for (s in listOf(0.22f, 0.30f)) {
             val plain = run(s, 8000, false); val taps = run(s, 8000, true); val rare = rareKept(s)
             println("SIM $plain"); println("SIM $taps"); println("SIM   $rare")

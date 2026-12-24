@@ -611,7 +611,44 @@ class MainActivity : Activity() {
         field(ck, "", "Try: i shlud definately recieve teh mesage tommorow", "", 2) { status.postDelayed({ showStatus() }, 120) }
         ck.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         showStatus()
-        toggle(ck, "Four dots fix the whole message", "Type .... and autocorrect runs over everything in the box. The dots are removed. One tap undoes it.", "fixall")
+        toggle(ck, "Four dots fix the whole message", "Type .... and Subtext reads the whole message. It fixes typos, names and real words that are the wrong ones, like go for to. One tap undoes it.", "fixall")
+
+        val tc = card("Teach Subtext", "Paste messages you wrote, or a list of names and words. Subtext learns your names, your words and the words you use together. It all stays on this phone.")
+        val tf = field(tc, "", "Names, places, slang, or a few old messages", "", 3) { }
+        button(tc, "Teach", true) {
+            val s = tf.text.toString()
+            if (s.isBlank()) return@button
+            if (!Glide.ready) { android.widget.Toast.makeText(this, "Open the keyboard once first, so the dictionary loads.", android.widget.Toast.LENGTH_LONG).show(); return@button }
+            val r = Teach.read(s)
+            val nm = LinkedHashMap(Store.userNames(this))
+            for (x in r.names) nm[x.lowercase()] = x
+            Store.setUserNames(this, nm); Proper.setMine(nm)
+            val uw = Store.userWords(this)
+            for (w in r.words) uw[w] = maxOf(uw[w] ?: 0, Fixer.KEEP)
+            Store.setUserWords(this, uw); Store.setNum(this, "words_rev", Store.num(this, "words_rev", 0) + 1)
+            for ((x, y) in r.pairs) Pairs.learn(x, y)
+            Store.setUserPairs(this, Pairs.mineSnapshot())
+            android.widget.Toast.makeText(this, "Learned ${r.names.size} names, ${r.words.size} words and ${r.pairs.size} word pairs.", android.widget.Toast.LENGTH_LONG).show()
+            render(false)
+        }
+        val myNames = Store.userNames(this)
+        if (myNames.isNotEmpty()) {
+            text(tc, "Names learned. Tap one to remove it.", 12.5f, dim, top = 10, bottom = 5)
+            var rowN: LinearLayout? = null
+            for ((n, e) in myNames.entries.reversed().take(60).withIndex()) {
+                if (n % 3 == 0) { rowN = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; tc.addView(rowN, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }) }
+                rowN!!.addView(TextView(this).apply {
+                    text = "${e.value}  ✕"
+                    textSize = 13.5f
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setTextColor(Color.WHITE)
+                    background = fill(raised, 12)
+                    setPadding(dp(8), dp(9), dp(8), dp(9))
+                    setOnClickListener { val m = LinkedHashMap(myNames); m.remove(e.key); Store.setUserNames(this@MainActivity, m); Proper.setMine(m); render(false) }
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+            }
+        }
 
         val words = Store.userWords(this)
         val keepList = words.filter { it.value >= Fixer.KEEP }.keys.sorted()
@@ -665,11 +702,13 @@ class MainActivity : Activity() {
         k.addView(View(this), LinearLayout.LayoutParams(-1, dp(8)))
         toggle(k, "Slide to type", "", "glide")
         toggle(k, "Word suggestions", "Learns the words you use most.", "words")
-        toggle(k, "Autocorrect", "Uses where your finger landed, the word before, and a 76,000-word list. Backspace undoes a fix.", "autofix")
+        toggle(k, "Autocorrect", "Uses where your finger landed, the words around it, and 100,000 words. Backspace undoes a fix.", "autofix")
         toggle(k, "Respect apps that turn off suggestions", "Off: autocorrect works in every chat app. On: apps that ask for no suggestions get none.", "respectapps", false)
         toggle(k, "Next-word suggestions", "Guesses your next word from the one before. Learns your own phrases.", "predict")
         toggle(k, "Use Android's spell checker", "Asks the phone's built-in spell checker too. Keeps names and rare words it knows, and offers fixes.", "syscheck")
-        toggle(k, "Hinglish", "Hindi typed in English letters. Adds it to suggestions, slide typing and autocorrect.", "hinglish")
+        toggle(k, "Hinglish", "20,000 Hindi words typed in English letters. Subtext follows the language of each message.", "hinglish")
+        toggle(k, "Capital letters on names", "Names, places, brands and festivals: dubai becomes Dubai. Learns the people you chat with.", "names")
+        text(k, "Word data: wordfreq, OpenSubtitles, Tatoeba, Google Dakshina, AI4Bharat Aksharantar, Wikidata, GeoNames.", 12f, dim, top = 4)
         toggle(k, "Number row", "", "numrow", false)
         segmented(k, "Hold a letter key for", listOf("Nothing", "Accents", "Numbers + symbols"), Store.num(this, "hold", 1)) { Store.setNum(this, "hold", it) }
         text(k, "Accents: é, ñ, ç and others. Numbers + symbols: 1 to 0 on the top row, @ # $ and more below, plus accents.", 12.5f, dim, top = 4)

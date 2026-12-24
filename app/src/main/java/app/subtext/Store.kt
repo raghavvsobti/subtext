@@ -186,6 +186,11 @@ object Store {
         prefs(c).edit().putString("uwords", o.toString()).apply()
     }
 
+    /** Names learned on this phone: lowercase to written form. */
+    fun userNames(c: Context): Map<String, String> =
+        (prefs(c).getString("user_names", "") ?: "").split('\n').filter { it.isNotBlank() }.associateBy { it.lowercase() }
+    fun setUserNames(c: Context, m: Map<String, String>) = prefs(c).edit().putString("user_names", m.values.toList().takeLast(600).joinToString("\n")).apply()
+
     fun userPairs(c: Context): Map<String, Int> {
         val out = HashMap<String, Int>()
         try { val o = org.json.JSONObject(str(c, "upairs", "{}")); for (k in o.keys()) out[k] = o.optInt(k) } catch (e: Exception) { }

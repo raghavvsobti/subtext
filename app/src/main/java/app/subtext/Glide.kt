@@ -2,38 +2,21 @@ package app.subtext
 
 import kotlin.math.hypot
 
-/** Word list plus the slide-to-type decoder. Pure Kotlin, so it runs in unit tests. */
-/** Word pairs: which word tends to follow which. Built from 2.5 million words of chat, web and news text, plus your own typing. */
+/** Which word tends to follow which: your own pairs, and the likely next words for the strip. */
 object Pairs {
     private var next = HashMap<String, Array<String>>()
-    private var counts = HashMap<String, IntArray>()
     private val mine = HashMap<String, Int>()
     @Volatile var ready = false
 
+    /** Lines of "word, tab, likely next words", best first. */
     fun load(lines: Sequence<String>) {
-        val nx = HashMap<String, Array<String>>(16000)
-        val ct = HashMap<String, IntArray>(16000)
+        val nx = HashMap<String, Array<String>>(40000)
         val intern = HashMap<String, String>()
         for (line in lines) {
             val tab = line.indexOf('\t')
-            if (tab <= 0) continue
-            val a = line.substring(0, tab)
-            if (a == "<s>") continue
-            val parts = line.substring(tab + 1).split(' ')
-            val ws = ArrayList<String>(parts.size)
-            val cs = IntArray(parts.size)
-            for ((i, p) in parts.withIndex()) {
-                val c = p.lastIndexOf(':')
-                if (c <= 0) continue
-                val w = p.substring(0, c)
-                ws.add(intern.getOrPut(w) { w })
-                cs[i] = p.substring(c + 1).toIntOrNull() ?: 0
-            }
-            nx[intern.getOrPut(a) { a }] = ws.toTypedArray()
-            ct[a] = cs
+            if (tab > 0) nx[line.substring(0, tab)] = line.substring(tab + 1).split(' ').map { w -> intern.getOrPut(w) { w } }.toTypedArray()
         }
         next = nx
-        counts = ct
         ready = true
     }
 
@@ -46,24 +29,34 @@ object Pairs {
         synchronized(mine) {
             val k = "$a $b"
             mine[k] = (mine[k] ?: 0) + 1
-            if (mine.size > 3000) mine.entries.sortedBy { it.value }.take(500).forEach { mine.remove(it.key) }
+            if (mine.size > 4000) mine.entries.sortedBy { it.value }.take(700).forEach { mine.remove(it.key) }
         }
         return true
     }
 
-    fun count(a: String?, b: String): Int {
-        if (a == null) return 0
-        val ws = next[a]
-        var c = 0
-        if (ws != null) for (i in ws.indices) if (ws[i] == b) { c = counts[a]!![i]; break }
-        val m = synchronized(mine) { mine["$a $b"] ?: 0 }
-        return c + m * 20
+    /** How strongly your own typing links the two words, 0 to 1.2. */
+    fun own(a: String, b: String): Float {
+        val c = synchronized(mine) { mine["$a $b"] ?: 0 }
+        return if (c == 0) 0f else minOf(1.2f, 0.45f + 0.25f * c)
     }
 
-    /** Score boost for `w` after `prev`. 0 when the pair is unknown. */
+    /**
+     * Score boost for `w` after `prev`, from 0 to 1.6. `prev` holds one or two words. It measures how much likelier the
+     * word is here than anywhere, so common words gain nothing by being common.
+     */
     fun bonus(prev: String?, w: String): Float {
-        val c = count(prev, w)
-        return if (c <= 0) 0f else minOf(0.55f * Math.log10(1.0 + c).toFloat(), 1.6f)
+        if (prev == null) return 0f
+        val last = prev.substringAfterLast(' ')
+        var b = own(last, w)
+        if (Lm.ready) {
+            val c = Lm.id(w)
+            if (c > Lm.NAME) {
+                val two = prev.indexOf(' ')
+                val p = if (two > 0) Lm.tri(Lm.id(prev.substring(0, two)), Lm.id(last), c) else Lm.bi(Lm.id(last), c)
+                b = maxOf(b, 0.75f * (p - Lm.uni(c)))
+            }
+        }
+        return b.coerceIn(0f, 1.6f)
     }
 
     /** Likely next words after `prev`, your own pairs first. */
@@ -73,34 +66,29 @@ object Pairs {
         }
         return (own + (next[prev]?.toList() ?: emptyList())).distinct().take(n)
     }
-
-    private val confusables = listOf(
-        listOf("their", "there", "they're"), listOf("your", "you're"), listOf("its", "it's"), listOf("then", "than"),
-        listOf("were", "where", "we're"), listOf("lose", "loose"), listOf("whose", "who's"), listOf("to", "too"),
-        listOf("quite", "quiet"), listOf("affect", "effect"), listOf("accept", "except")
-    )
-
-    /** A commonly confused word the context clearly favors over the one typed, e.g. "over their" to "over there". */
-    fun confusedFor(prev: String?, w: String): String? {
-        if (prev == null) return null
-        val set = confusables.firstOrNull { it.contains(w) } ?: return null
-        val have = count(prev, w)
-        var best: String? = null
-        var bestC = 0
-        for (alt in set) if (alt != w) { val c = count(prev, alt); if (c > bestC) { bestC = c; best = alt } }
-        return if (best != null && bestC >= 10 && bestC >= 8 * maxOf(1, have)) best else null
-    }
 }
 
 object Glide {
-    class W(val word: String, val letters: String, val freq: Float)
+    /** `fe` and `fh`: how common the word is in English and in Hindi typed with English letters. 0 means it is not a word there. */
+    class W(val word: String, val letters: String, val fe: Float, val fh: Float) { val freq = maxOf(fe, fh) }
 
     private var words: List<W> = emptyList()
     private val byEnds = HashMap<Int, ArrayList<W>>()
     private const val N = 28
     var freqWeight = 0.14f
 
-    private var freq = HashMap<String, Float>()
+    private var table = HashMap<String, W>()
+
+    /** How Hindi the text around the cursor is, 0 to 1. Set before each correction. */
+    @Volatile private var penE = 0f
+    @Volatile private var penH = 1.01f
+    @Volatile var hindi = 0.35f
+        set(v) { field = v; penE = 0.9f * maxOf(0f, v - 0.4f); penH = 2.4f * (1 - v) * (1 - v) }
+
+    private fun eff(w: W): Float = maxOf(if (w.fe > 0f) w.fe - penE else 0f, if (w.fh > 0f) w.fh - penH else 0f)
+    /** How common the word is in this context, or null when it is not a word. */
+    private fun f(w: String): Float? = table[w]?.let { eff(it) }
+    fun entry(w: String): W? = table[w]
     private var byLen: Array<Array<W>> = emptyArray()
     private var common: Array<W> = emptyArray()
     /** Which word lists are loaded, e.g. "en" or "en+hi". */
@@ -110,31 +98,39 @@ object Glide {
     val size: Int get() = words.size
     private var rareLong: Map<Char, Array<W>> = emptyMap()
     private val slang: Set<String> by lazy { SLANG.split(' ').toHashSet() }
+    fun isGuarded(w: String) = guarded(w)
     private fun guarded(w: String) = protect.contains(w) || slang.contains(w)
 
-    /** Lines of "word frequency", most frequent first. */
     /** Texting words the general word list lacks or ranks too low. */
     private const val SLANG = "lol lmao lmfao rofl omg omw idk ikr imo imho tbh ngl smh fr rn btw brb gtg ttyl wyd hbu wbu ily ty tysm np nvm jk irl fyi asap dm dms bff bae bro bruh sis fam lit lowkey highkey sus mid bet yolo fomo goat vibe vibes stan slay deadass bussin nocap ur u r y k kk okk okkk hmu tho thru gonna wanna gotta kinda sorta dunno lemme gimme ya yall y'all haha hahaha hehe lmk ofc pls plz thx wassup sup yep nope yup welp ugh hmm mhm aww ayy oof ig iirc afaik ok okay"
 
-    fun load(lines: Sequence<String>, tag: String = "en") {
-        val raw = ArrayList<W>(46000)
-        val seen = HashMap<String, Float>(60000)
-        val best = LinkedHashMap<String, Float>(60000)
-        for (line in SLANG.split(' ').map { "$it 4.60" }.asSequence() + lines) {
-            val sp = line.indexOf(' ')
-            if (sp <= 0) continue
-            val word = line.substring(0, sp)
-            val f = line.substring(sp + 1).trim().toFloatOrNull() ?: continue
-            if (f > (best[word] ?: -1f)) best[word] = f
+    /**
+     * Lines of "word english hindi class". The first `lm` lines are the language model's own words, in its order.
+     * Class "*" is a name, "=word" a spelling that shares another word's statistics. Returns the model's word numbers.
+     */
+    fun load(lines: Sequence<String>, tag: String = "en", lm: Int = 0): HashMap<String, Int> {
+        val hi = tag != "en"
+        val ids = HashMap<String, Int>(140000)
+        val map = HashMap<String, W>(140000)
+        val same = ArrayList<Pair<String, String>>()
+        var k = 0
+        for (line in lines) {
+            val a = line.indexOf(' ')
+            if (a <= 0) continue
+            val word = line.substring(0, a)
+            val b = line.indexOf(' ', a + 1)
+            val c = if (b > 0) line.indexOf(' ', b + 1) else -1
+            val fe = line.substring(a + 1, if (b > 0) b else line.length).toFloatOrNull() ?: continue
+            val fh = if (b > 0) line.substring(b + 1, if (c > 0) c else line.length).toFloatOrNull() ?: 0f else 0f
+            if (k < lm) ids[word] = k + 4
+            else if (c > 0) { if (line[c + 1] == '*') ids[word] = Lm.NAME else same.add(word to line.substring(c + 2)) }
+            k++
+            if (fe <= 0f && !hi) continue
+            map[word] = W(word, squeeze(word), fe, if (hi) fh else 0f)
         }
-        for ((word, f) in best) {
-            val sb = StringBuilder()
-            for (ch in word) if (ch in 'a'..'z' && (sb.isEmpty() || sb[sb.length - 1] != ch)) sb.append(ch)
-            if (sb.isEmpty()) continue
-            seen[word] = f
-            raw.add(W(word, if (sb.length == word.length) word else sb.toString(), f))
-        }
-        val list = raw.sortedByDescending { it.freq }
+        for ((x, y) in same) ids[y]?.let { ids[x] = it }
+        for (x in SLANG.split(' ')) { val o = map[x]; if (o == null || o.fe < 4.6f) map[x] = W(x, squeeze(x), 4.6f, o?.fh ?: 0f) }
+        val list = map.values.filter { it.letters.isNotEmpty() }.sortedByDescending { it.freq }
         val idx = HashMap<Int, ArrayList<W>>()
         for (w in list) {
             val l = w.letters
@@ -142,14 +138,52 @@ object Glide {
         }
         byEnds.clear()
         byEnds.putAll(idx)
-        byLen = Array(20) { n -> list.filter { it.word.length == n && it.word.all { ch -> ch in 'a'..'z' } }.toTypedArray() }
-        common = list.filter { it.freq >= 4.4f && it.word.length in 5..15 && it.word.all { ch -> ch in 'a'..'z' } }.toTypedArray()
+        val plain = list.filter { it.word.all { ch -> ch in 'a'..'z' } }
+        byLen = Array(20) { n -> plain.filter { it.word.length == n }.toTypedArray() }
+        common = plain.filter { it.freq >= 4.4f && it.word.length in 5..15 }.toTypedArray()
         // Rarer long words, looked up by first letter: "configurable", "autocorrect".
-        rareLong = list.filter { it.freq >= 2.9f && it.freq < 4.4f && it.word.length in 7..16 && it.word.all { ch -> ch in 'a'..'z' } }
-            .groupBy { it.word[0] }.mapValues { it.value.toTypedArray() }
-        freq = seen
+        rareLong = plain.filter { it.freq >= 2.9f && it.freq < 4.4f && it.word.length in 7..16 }.groupBy { it.word[0] }.mapValues { it.value.toTypedArray() }
+        table = map
         words = list
         this.tag = tag
+        return ids
+    }
+
+    /** How common the rarer of two words is, judged in one language. "ke" and "board" do not belong together. */
+    private fun together(a: String, b: String): Float? {
+        val x = table[a] ?: return null
+        val y = table[b] ?: return null
+        val e = if (x.fe > 0f && y.fe > 0f) minOf(x.fe, y.fe) - penE else 0f
+        val h = if (x.fh > 0f && y.fh > 0f) minOf(x.fh, y.fh) - penH else 0f
+        return maxOf(e, h).takeIf { it > 0f }
+    }
+
+    /** The letters a finger passes: doubles once, no apostrophe. */
+    private fun squeeze(word: String): String {
+        val sb = StringBuilder()
+        for (ch in word) if (ch in 'a'..'z' && (sb.isEmpty() || sb[sb.length - 1] != ch)) sb.append(ch)
+        return if (sb.length == word.length) word else sb.toString()
+    }
+
+    private const val HI_WORD = 2.4f
+
+    /** True when the word can stand as typed: any English word, or a Hindi one that is common enough for this context. */
+    fun valid(w: String): Boolean = table[w]?.let { it.fe > 0f || it.fh - penH >= HI_WORD } ?: false
+
+    /**
+     * How Hindi a piece of text is, from 0 to 1. Every word votes for the language it is commoner in, and nearer words count more.
+     * `prior` is where the user usually sits.
+     */
+    fun hindiShare(text: String, prior: Float = 0.35f): Float {
+        val ws = Regex("[a-z']+").findAll(text.lowercase()).map { it.value }.toList().takeLast(16)
+        var sum = 0f
+        for ((i, w) in ws.withIndex()) {
+            val e = table[w] ?: continue
+            val v = ((if (e.fh > 0f) e.fh else 2f) - (if (e.fe > 0f) e.fe else 2f)).coerceIn(-2.5f, 2.5f)
+            sum += v * (0.6f + 0.4f * (i + 1) / ws.size)
+        }
+        val base = Math.log((prior / (1 - prior)).toDouble())
+        return (1.0 / (1.0 + Math.exp(-(base + 0.55 * sum)))).toFloat().coerceIn(0.02f, 0.98f)
     }
 
     /** Which keys touch which, from the real layout: the middle row sits half a key in, the bottom row one and a half. */
@@ -159,9 +193,9 @@ object Glide {
         for ((ri, row) in rows.withIndex()) for ((i, ch) in row.first.withIndex()) { x[ch - 'a'] = row.second + i + 0.5f; r[ch - 'a'] = ri }
         Array(26) { a -> BooleanArray(26) { b -> a != b && Math.abs(r[a] - r[b]) <= 1 && Math.abs(x[a] - x[b]) <= 1.01f } }
     }
-    private fun adjacent(a: Char, b: Char): Boolean = a in 'a'..'z' && b in 'a'..'z' && near[a - 'a'][b - 'a']
+    fun adjacent(a: Char, b: Char): Boolean = a in 'a'..'z' && b in 'a'..'z' && near[a - 'a'][b - 'a']
 
-    private fun isVowel(c: Char) = c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'
+    fun isVowel(c: Char) = c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'
 
     /**
      * How far apart two words are as typing mistakes. A neighbouring key costs 0.5, swapped letters 0.7,
@@ -196,7 +230,7 @@ object Glide {
     /** Finger positions for each letter of the word being typed, plus key centers. NaN marks a letter with no tap. */
     class Taps(val xs: FloatArray, val ys: FloatArray, val cx: FloatArray, val cy: FloatArray, val keyW: Float)
 
-    fun freqOf(w: String): Float = freq[w.lowercase()] ?: 0f
+    fun freqOf(w: String): Float = f(w.lowercase()) ?: 0f
 
     // Weights of the typing model. Tuned on simulated typing, see TypingSim.
     @Volatile var fingerWeight = 1.0f
@@ -220,7 +254,9 @@ object Glide {
         }
         var best: Hit? = null
         for (c in byLen[n]) {
-            if (c.freq < minF) continue
+            if (c.freq < minF) break
+            val cf = eff(c)
+            if (cf < minF) continue
             val cw = c.word
             var slips = 0
             var sum = 0f
@@ -234,8 +270,8 @@ object Glide {
                 sum += l - own[i]
             }
             if (!ok || slips == 0) continue
-            val score = c.freq + subBonus - perExtraSlip * (slips - 1) + fingerWeight * sum + Pairs.bonus(prev, cw)
-            if (best == null || score > best.score) best = Hit(cw, score, c.freq, slips)
+            val score = cf + subBonus - perExtraSlip * (slips - 1) + fingerWeight * sum + Pairs.bonus(prev, cw)
+            if (best == null || score > best.score) best = Hit(cw, score, cf, slips)
         }
         return best
     }
@@ -273,20 +309,23 @@ object Glide {
 
     private val tripled = Regex("(.)\\1\\1+")
 
-    fun correct(word: String, isKnown: (String) -> Boolean, prev: String? = null, taps: Taps? = null): String? {
+    fun correct(word: String, isKnown: (String) -> Boolean, prev: String? = null, taps: Taps? = null): String? =
+        search(word, isKnown, prev, taps)?.takeIf { it != word.lowercase() }
+
+    private fun search(word: String, isKnown: (String) -> Boolean, prev: String?, taps: Taps?): String? {
         val w = word.lowercase()
         if (w.length < 2 || w.length > 18 || !ready) return null
         if (w.any { it !in 'a'..'z' }) return null
         if (isKnown(w)) return null
         val tp = taps?.takeIf { it.xs.size == w.length && it.xs.none { x -> x.isNaN() } }
-        val fw = freq[w]
+        val fw = if (valid(w)) f(w) else null
         if (fw != null) {
             // A real but rare word, typed with the fingers leaning on other keys: "fir" on the i/o border is "for".
             if (fw >= 4.4f || guarded(w)) return null
             // Two letters the wrong way round: "fo" is "of", "si" is "is".
             if (w.length == 2 && w[0] != w[1]) {
                 val sw = "" + w[1] + w[0]
-                if ((freq[sw] ?: 0f) >= 6.3f && fw <= 4.2f) return sw
+                if ((f(sw) ?: 0f) >= 6.3f && fw <= 4.2f) return sw
             }
             if (tp == null) return null
             val h = spatial(w, tp, prev, maxOf(5.0f, fw + 1.0f), if (w.length <= 4) 1 else 2) ?: return null
@@ -297,7 +336,7 @@ object Glide {
             if (m.range.last == w.length - 1) return null
             val two = tripled.replace(w) { it.groupValues[1] + it.groupValues[1] }
             val one = tripled.replace(w) { it.groupValues[1] }
-            return if (freq.containsKey(two)) two else if (freq.containsKey(one)) one else null
+            return if (table.containsKey(two)) two else if (table.containsKey(one)) one else null
         }
         // Short unknown words: only a neighbouring key or swapped letters. Rare real ones wait for retro().
         if (w.length <= 3) return shortFix(w, 0f, prev, taps)
@@ -308,7 +347,7 @@ object Glide {
         val accept = if (w.length >= 8) 3.2f else if (w.length >= 6) 3.8f else 4.3f
         var bestDoubled = false
         fun offer(c: String, bonus: Float, doubled: Boolean = false) {
-            val f = freq[c] ?: return
+            val f = f(c) ?: return
             if (f < minF) return
             val score = f + bonus + Pairs.bonus(prev, c)
             if (score > bestScore) { bestScore = score; best = c; bestDoubled = doubled }
@@ -346,7 +385,9 @@ object Glide {
             val n = w.length
             val maxSlips = if (n <= 5) 2 else if (n <= 7) 3 else 4
             if (n < byLen.size) for (c in byLen[n]) {
-                if (c.freq < (if (n <= 5) 5.0f else minF)) continue
+                val lim = if (n <= 5) 5.0f else minF
+                if (c.freq < lim) break
+                if (eff(c) < lim) continue
                 var slips = 0
                 var ok = true
                 for (i in 0 until n) {
@@ -355,7 +396,7 @@ object Glide {
                     if (!adjacent(ch, w[i]) || ++slips > maxSlips) { ok = false; break }
                 }
                 if (!ok || slips < 2) continue
-                val score = c.freq + 0.8f - 1.2f * (slips - 1) + Pairs.bonus(prev, c.word)
+                val score = eff(c) + 0.8f - 1.2f * (slips - 1) + Pairs.bonus(prev, c.word)
                 if (score > bestScore) { bestScore = score; best = c.word; bestDoubled = false }
             }
         }
@@ -370,7 +411,9 @@ object Glide {
         }
         for (i in 0..w.length) for (ch in 'a'..'z') {             // missing letter; a dropped double is the most common: "sory"
             val dbl = (i > 0 && ch == w[i - 1]) || (i < w.length && ch == w[i])
-            offer(w.substring(0, i) + ch + w.substring(i), if (dbl) 1.0f else 0f, dbl)
+            // "frend": half of a vowel pair left out
+            val pair = isVowel(ch) && ((i > 0 && isVowel(w[i - 1])) || (i < w.length && isVowel(w[i])))
+            offer(w.substring(0, i) + ch + w.substring(i), if (dbl) 1.0f else if (pair) 0.35f else 0f, dbl)
         }
 
         // Two words run together: "ofthe", "thankyou". One-letter parts are rare, so they score lower.
@@ -380,18 +423,17 @@ object Glide {
         for (i in 1 until w.length) {
             val a = w.substring(0, i)
             val b = w.substring(i)
-            val fa = freq[a] ?: continue
-            val fb = freq[b] ?: continue
+            val both = together(a, b) ?: continue
             if ((a.length == 1 && a != "a" && a != "i") || (b.length == 1 && b != "a" && b != "i")) continue
-            val sc = minOf(fa, fb) - (if (a.length == 1 || b.length == 1) 1f else 0f)
+            val sc = both - (if (a.length == 1 || b.length == 1) 1f else 0f)
             if (sc > splitScore) { splitScore = sc; split = "$a $b" }
         }
         // A thumb that hit c, v, b, n or m in place of the space bar: "hellonthere".
         for (i in 2 until w.length - 2) {
             if (w[i] !in "cvbnm") continue
             if (tp != null && tp.ys[i] < tp.cy[w[i] - 'a']) continue   // the tap was in the upper half of the key, away from space
-            val fa = freq[w.substring(0, i)] ?: continue
-            val fb = freq[w.substring(i + 1)] ?: continue
+            val fa = f(w.substring(0, i)) ?: continue
+            val fb = f(w.substring(i + 1)) ?: continue
             val sc = minOf(fa, fb)
             if ((i == 2 && fa < 5.5f) || (w.length - i - 1 == 2 && fb < 5.5f)) continue   // two-letter parts must be very common
             if (sc >= 4.5f && sc > splitScore) { splitScore = sc; splitMin = 4.5f; split = w.substring(0, i) + " " + w.substring(i + 1) }
@@ -405,17 +447,19 @@ object Glide {
             var b2: String? = null
             var s2 = -99f
             for (c in common) {
-                if (c.freq - 1.7f <= s2) break                 // the cheapest possible match could not beat the best so far
+                if (c.freq - 0.8f <= s2) break                 // the cheapest possible match could not beat the best so far
                 val cost = slipCost(w, c.word, 2.0f)
                 if (cost > 2.0f) continue
-                val score = c.freq - 3.5f * cost
+                val score = eff(c) - 3.5f * cost + 0.6f * Pairs.bonus(prev, c.word)
                 if (score > s2) { s2 = score; b2 = c.word }
             }
             // Rarer long words with the same first letter: "confograble" is "configurable".
             if (w.length >= 7) rareLong[w[0]]?.let { list ->
                 for (c in list) {
                     val cost = slipCost(w, c.word, 2.0f)
-                    if (cost <= 2.0f && c.freq - 3.5f * cost > s2) { s2 = c.freq - 3.5f * cost; b2 = c.word }
+                    if (cost > 2.0f) continue
+                    val score = eff(c) - 3.5f * cost + 0.6f * Pairs.bonus(prev, c.word)
+                    if (score > s2) { s2 = score; b2 = c.word }
                 }
             }
             if (b2 != null) return b2
@@ -424,6 +468,7 @@ object Glide {
         if (w.length in 4..5) {
             for (c in common) {
                 if (c.freq < 5.0f) break
+                if (eff(c) < 5.0f) continue
                 if (c.word.length < w.length || c.word.length > w.length + 2) continue
                 if (distance(w, c.word, 2) <= 2 && lettersWithin(w, c.word)) return c.word
             }
@@ -436,7 +481,7 @@ object Glide {
             for (i in w.indices) {
                 for (ch in 'a'..'z') if (adjacent(ch, w[i])) {
                     t.setCharAt(i, ch)
-                    val f = freq[t.toString()]
+                    val f = f(t.toString())
                     if (f != null && f > s4) { s4 = f; b4 = t.toString() }
                 }
                 t.setCharAt(i, w[i])
@@ -446,34 +491,8 @@ object Glide {
         return null
     }
 
-    /** Words never treated as slips, e.g. Hinglish. */
+    /** Words never treated as slips: names. */
     @Volatile var protect: Set<String> = emptySet()
-
-    /**
-     * Second look at a short, rare word once the next word is typed: "cor example" to "for example", "iz no" to "is no".
-     * Fires only when the fixed pair is common and the typed pair never occurs.
-     */
-    fun retro(prev: String?, w1: String, w2: String): String? {
-        val w = w1.lowercase()
-        val next = w2.lowercase()
-        val fw = freq[w] ?: return null
-        if (w.length !in 2..4 || fw >= 3.6f || guarded(w) || w.any { it !in 'a'..'z' }) return null
-        val typedPair = Pairs.count(w, next)
-        var best: String? = null
-        var bestScore = 0f
-        fun offer(c: String, bonus: Float) {
-            val f = freq[c] ?: return
-            if (f < 5.0f || Pairs.count(c, next) < maxOf(5, 50 * typedPair)) return
-            val score = f + bonus + 1.5f * Pairs.bonus(prev, c) + Pairs.bonus(c, next)
-            if (score > bestScore) { bestScore = score; best = c }
-        }
-        val sb = StringBuilder(w)
-        for (i in w.indices) for (ch in 'a'..'z') if (ch != w[i] && adjacent(ch, w[i])) {
-            sb.setCharAt(i, ch); offer(sb.toString(), 0.8f); sb.setCharAt(i, w[i])
-        }
-        for (i in 0 until w.length - 1) if (w[i] != w[i + 1]) offer(w.substring(0, i) + w[i + 1] + w[i] + w.substring(i + 2), 1.0f)
-        return best
-    }
 
     /** Short words: only a neighbouring key or swapped letters, and only toward a common word. */
     private fun shortFix(w: String, fw: Float, prev: String?, taps: Taps?): String? {
@@ -481,7 +500,7 @@ object Glide {
         var best: String? = null
         var bestScore = 0f
         fun offer(c: String, bonus: Float) {
-            val f = freq[c] ?: return
+            val f = f(c) ?: return
             if (f < 5.0f) return
             val score = f + bonus + Pairs.bonus(prev, c)
             if (score > bestScore) { bestScore = score; best = c }
@@ -504,13 +523,12 @@ object Glide {
         // A dropped vowel in a three-letter word: "trn" is "turn", "frm" is "from".
         if (w.length == 3) for (i in 1..2) for (ch in "aeiou") {
             val c = w.substring(0, i) + ch + w.substring(i)
-            if ((freq[c] ?: 0f) >= 5.2f) offer(c, 0.5f)
+            if ((f(c) ?: 0f) >= 5.2f) offer(c, 0.5f)
         }
         return if (best != null && bestScore >= 5.8f && bestScore >= fw + 2.8f) best else null
     }
 
 
-    /** Most frequent words starting with the prefix. */
     /** Most likely words starting with the prefix, ranked by frequency and by the word before. */
     fun complete(prefix: String, n: Int, prev: String? = null): List<String> {
         val p = prefix.lowercase()
@@ -519,13 +537,13 @@ object Glide {
         for (w in words) {
             if (w.word.length > p.length && w.word.startsWith(p)) {
                 found.add(w)
-                if (found.size >= 24) break
+                if (found.size >= 40) break
             }
         }
-        return found.sortedByDescending { it.freq + 1.6f * Pairs.bonus(prev, it.word) }.take(n).map { it.word }
+        return found.sortedByDescending { eff(it) + 1.6f * Pairs.bonus(prev, it.word) }.take(n).map { it.word }
     }
 
-    fun known(word: String): Boolean = freq.containsKey(word.lowercase())
+    fun known(word: String): Boolean = table.containsKey(word.lowercase())
 
     private fun resample(xs: FloatArray, ys: FloatArray, count: Int, ox: FloatArray, oy: FloatArray): Float {
         var total = 0f
@@ -569,7 +587,7 @@ object Glide {
      * Matches a finger path against the ideal path of each word. `cx`/`cy` hold the center of each letter key, a to z.
      * Returns up to 3 words, best first.
      */
-    fun decode(xs: FloatArray, ys: FloatArray, count: Int, cx: FloatArray, cy: FloatArray, keyW: Float): List<String> {
+    fun decode(xs: FloatArray, ys: FloatArray, count: Int, cx: FloatArray, cy: FloatArray, keyW: Float, prev: String? = null): List<String> {
         if (count < 2 || !ready) return emptyList()
         val gx = FloatArray(N)
         val gy = FloatArray(N)
@@ -596,10 +614,13 @@ object Glide {
                 resample(ix, iy, n, rx, ry)
                 var sum = 0f
                 for (i in 0 until N) sum += hypot(rx[i] - gx[i], ry[i] - gy[i])
-                val cost = sum / N / keyW + Math.abs(iLen - gLen) / keyW * 0.04f - freqWeight * w.freq
+                val cost = sum / N / keyW + Math.abs(iLen - gLen) / keyW * 0.04f - freqWeight * eff(w)
                 best.add(cost to w.word)
             }
         }
-        return best.sortedBy { it.first }.map { it.second }.distinct().take(3)
+        val top = best.sortedBy { it.first }
+        // The words before decide between paths that look alike: "in the" and "in thr".
+        val pick = if (prev == null) top else top.take(24).map { (c, w) -> c - 0.16f * Pairs.bonus(prev, w) to w }.sortedBy { it.first }
+        return pick.map { it.second }.distinct().take(3)
     }
 }

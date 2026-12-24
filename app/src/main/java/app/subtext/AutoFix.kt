@@ -21,7 +21,7 @@ object AutoFix {
         "ofthe=of_the inthe=in_the tothe=to_the onthe=on_the andthe=and_the forthe=for_the atthe=at_the isthe=is_the " +
         "thankyou=thank_you eachother=each_other aswell=as_well ofcourse=of_course noone=no_one infact=in_fact inorder=in_order " +
         "atleast=at_least everytime=every_time eventhough=even_though incase=in_case ontop=on_top goodmorning=good_morning " +
-        "sory=sorry helo=hello shoud=should frist=first thnk=think hapy=happy tody=today thikhai=thik_hai theekhai=theek_hai goodnight=good_night wanna=wanna gonna=gonna"
+        "frend=friend frnd=friend frends=friends frnds=friends sory=sorry helo=hello shoud=should frist=first thnk=think hapy=happy tody=today thikhai=thik_hai theekhai=theek_hai goodnight=good_night wanna=wanna gonna=gonna"
         ).split(" ").associate { val (a, b) = it.split("="); a to b.replace('_', ' ') }
 
     /** Words that take a capital: days, months, and a few names everyone types. */

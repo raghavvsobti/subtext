@@ -10,7 +10,11 @@ object Fixer {
         val count: (String) -> Int = { 0 },
         val sysValid: (String) -> Boolean = { false },
         val sysFix: (String) -> String? = { null },
-        val hinglish: Boolean = true
+        val hinglish: Boolean = true,
+        /** Where this user usually sits between English (0) and Hindi (1). */
+        val hindi: Float = 0.35f,
+        /** Capitalise names and places. */
+        val names: Boolean = true
     )
 
     class Plan(val fix: String?, val why: String)
@@ -27,19 +31,28 @@ object Fixer {
         return t.substring(j).lowercase().takeIf { it.isNotEmpty() }
     }
 
+    /** Up to two words before the end of `head`, for the language model. */
+    fun prevTwo(head: String): String? {
+        val b = prevWord(head) ?: return null
+        val a = prevWord(head.trimEnd().dropLast(b.length)) ?: return b
+        return "$a $b"
+    }
+
     private fun startsSentence(head: String): Boolean = head.trimEnd().let { it.isEmpty() || it.last() in ".!?\n" }
 
     /** What one finished word should become. `head` is the text before it. */
-    fun plan(word: String, head: String, env: Env, taps: Glide.Taps?, ignoreKept: Boolean = false): Plan {
+    fun plan(word: String, head: String, env: Env, taps: Glide.Taps?, ignoreKept: Boolean = false, whole: Boolean = false): Plan {
         if (word.isEmpty() || word.length > 24) return Plan(null, "")
         val low = word.lowercase()
         val count = env.count(low)
         if (count >= KEEP && !ignoreKept) return Plan(null, "on your keep list")
+        if (!whole) Glide.hindi = if (env.hinglish) Glide.hindiShare(head.takeLast(90), env.hindi) else 0f
         var rep = AutoFix.fix(word)
-        if (rep == null && word == low) rep = AutoFix.proper[low]
+        val name = if (word == low) Proper.form(low) else null
+        if (rep == null && name != null) return Plan(if (env.names) name else null, "a name or a place")
         // A capital letter mid-sentence is most likely a name. Leave it alone.
         val nameLike = word[0].isUpperCase() && !startsSentence(head)
-        val known = Glide.known(low)
+        val known = Glide.valid(low)
         // The phone's spell checker knows this word and Subtext does not: a name, a brand, a rare word. Keep it.
         val sysValid = !known && env.sysValid(low)
         val own = count in 2 until KEEP
@@ -56,12 +69,14 @@ object Fixer {
                 else -> "no close match found"
             }
             if (!nameLike && !own && !sysValid && !odd) {
-                rep = Glide.correct(word, { env.count(it) in 2 until KEEP }, prevWord(head), taps)
+                rep = Glide.correct(word, { env.count(it) in 2 until KEEP || Proper.isName(it) }, prevTwo(head), taps)
                 // Nothing found: use the spell checker's fix when it is a common word a small slip away.
                 if (rep == null && !known && !env.hinglish) {
                     val s2 = env.sysFix(low)
                     if (s2 != null && !s2.contains(' ') && Glide.freqOf(s2) >= 3.6f && Math.abs(s2.length - low.length) <= 2) rep = s2
                 }
+                // A misspelled name gets its capital too: "mumabi" is "Mumbai".
+                if (rep != null && env.names) rep = Proper.form(rep) ?: rep
                 if (rep != null && word[0].isUpperCase()) rep = rep.replaceFirstChar { it.uppercase() }
                 if (rep != null && (rep.startsWith("i ") || rep == "i")) rep = "I" + rep.substring(1)
             }
@@ -69,8 +84,30 @@ object Fixer {
         return Plan(rep?.takeIf { it != word }, why)
     }
 
+    /**
+     * A second look at the words before the last one, now that the next word is known: "required go be" is "required to be".
+     * `text` ends with the last finished word. Returns the end of the text and what it should become, or null.
+     */
+    fun back(text: String, env: Env): Pair<String, String>? {
+        val tail = Regex("[A-Za-z']+(?: [A-Za-z']+){1,6}$").find(text) ?: return null
+        if (tail.range.first > 0 && !text[tail.range.first - 1].isWhitespace()) return null
+        val ws = tail.value.split(' ')
+        Glide.hindi = if (env.hinglish) Glide.hindiShare(text.takeLast(90), env.hindi) else 0f
+        val open = tail.range.first == 0 || startsSentence(text.substring(0, tail.range.first))
+        val toks = ws.mapIndexed { i, w ->
+            val low = w.lowercase(); val c = env.count(low)
+            val name = w[0].isUpperCase() && !(i == 0 && open)
+            Sense.Tok(low, i != ws.size - 2 || c >= KEEP || name || Proper.isName(low), null, 0.9f + if (c >= 5) 0.4f else 0f)
+        }
+        val r = Sense.read(toks, true)[ws.size - 2] ?: return null
+        val old = ws[ws.size - 2]
+        val new = if (old[0].isUpperCase()) r.replaceFirstChar { it.uppercase() } else if (r == "i" || r.startsWith("i'")) "I" + r.substring(1) else r
+        return "$old ${ws.last()}" to "$new ${ws.last()}"
+    }
+
     /** Autocorrects a whole message. Links, handles, numbers and names stay as they are. */
     fun text(body: String, env: Env): Result {
+        Glide.hindi = if (env.hinglish) Glide.hindiShare(body.takeLast(600), env.hindi) else 0f
         val ms = Regex("[A-Za-z']+").findAll(body).toList()
         val rep = arrayOfNulls<String>(ms.size)
         val can = BooleanArray(ms.size)
@@ -86,24 +123,31 @@ object Fixer {
                 !tok.contains("://") && !tok.contains('@') && !tok.contains('#') && !tok.contains('.') && !tok.contains('/') && tok.none { it.isDigit() }
             if (!can[k]) continue
             val head = body.substring(0, s)
-            rep[k] = plan(m.value, head, env, null).fix
-            if (rep[k] == null && env.count(m.value.lowercase()) >= KEEP && plan(m.value, head, env, null, true).fix != null) kept.add(m.value)
+            rep[k] = plan(m.value, head, env, null, false, true).fix
+            if (rep[k] == null && env.count(m.value.lowercase()) >= KEEP && plan(m.value, head, env, null, true, true).fix != null) kept.add(m.value)
         }
-        // Second look, now that the neighbours are known.
-        for (k in ms.indices) {
-            if (!can[k] || rep[k] != null) continue
-            val w = ms[k].value
-            val low = w.lowercase()
-            val head = body.substring(0, ms[k].range.first)
-            if (env.count(low) >= 2 || (w[0].isUpperCase() && !startsSentence(head))) continue
-            fun cased(s: String) = if (w[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
-            val nextOk = k + 1 < ms.size && can[k + 1] && ms[k + 1].range.first - ms[k].range.last == 2 && body[ms[k].range.last + 1] == ' '
-            val prevOk = k > 0 && can[k - 1] && ms[k].range.first - ms[k - 1].range.last == 2 && body[ms[k].range.first - 1] == ' '
-            // A short rare word before a word that shows what was meant: "cor example".
-            if (nextOk) Glide.retro(prevWord(head), w, rep[k + 1] ?: ms[k + 1].value)?.let { rep[k] = cased(it) }
-            // A real word that is the wrong one here: "more then".
-            if (rep[k] == null && prevOk) Pairs.confusedFor((rep[k - 1] ?: ms[k - 1].value).lowercase(), low)?.let { rep[k] = cased(it) }
+        // Second look: the language model reads each sentence and finds real words that are the wrong ones.
+        val toks = ArrayList<Sense.Tok>(); val at0 = ArrayList<Int>()
+        fun flush() {
+            Sense.read(toks).forEachIndexed { i, w ->
+                val k = at0[i]
+                if (w != null && k >= 0) rep[k] = if (ms[k].value[0].isUpperCase()) w.replaceFirstChar { it.uppercase() } else if (w == "i" || w.startsWith("i'")) "I" + w.substring(1) else w
+            }
+            toks.clear(); at0.clear()
         }
+        for ((k, m) in ms.withIndex()) {
+            val gap = body.substring(if (k > 0) ms[k - 1].range.last + 1 else 0, m.range.first)
+            if (k > 0 && gap.any { it in ".!?;:\n" }) flush()
+            if (gap.any { it.isDigit() }) { toks.add(Sense.Tok("0", true)); at0.add(-1) }
+            val w = m.value; val low = w.lowercase(); val r = rep[k]?.lowercase()
+            if (r != null && r.contains(' ')) { for (x in r.split(' ')) { toks.add(Sense.Tok(x, true)); at0.add(-1) }; continue }
+            val c = env.count(low)
+            val nameLike = w[0].isUpperCase() && !startsSentence(body.substring(0, m.range.first))
+            val lock = !can[k] || c >= KEEP || nameLike || w.length > 1 && w.drop(1).any { it.isUpperCase() } || Proper.isName(r ?: low)
+            // Your own frequent words need a little more evidence. A word already corrected is open to a better reading.
+            toks.add(Sense.Tok(r ?: low, lock, if (r != null && AutoFix.fix(w) == null) low else null, if (c >= 5) 0.4f else 0f)); at0.add(k)
+        }
+        flush()
         val out = StringBuilder()
         val changes = ArrayList<String>()
         var at = 0
@@ -114,6 +158,12 @@ object Fixer {
             changes.add(m.value + " → " + r)
         }
         out.append(body, at, body.length)
-        return Result(out.toString(), changes, kept.distinct(), can.count { it })
+        val spelled = out.toString()
+        if (!env.names) return Result(spelled, changes, kept.distinct(), can.count { it })
+        val cased = Proper.apply(spelled) { env.count(it) >= KEEP }
+        if (cased != spelled && cased.length == spelled.length) {
+            for (m in Regex("[A-Za-z']+").findAll(spelled)) { val c = cased.substring(m.range.first, m.range.last + 1); if (c != m.value) changes.add(m.value + " → " + c) }
+        }
+        return Result(cased, changes, kept.distinct(), can.count { it })
     }
 }

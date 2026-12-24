@@ -43,4 +43,4 @@ The release job needs four repository secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASS
 
 ## Credits
 
-Word list: [wordfreq](https://github.com/rspeer/wordfreq), CC BY-SA 4.0. Emoji list: Unicode. GIFs: GIPHY. Site: Three.js (MIT), CanvasKit (BSD), Host Grotesk (OFL).
+Word data and language model: see [tools/train](tools/train/README.md) for sources and licences. Emoji list: Unicode. GIFs: GIPHY. Site: Three.js (MIT), CanvasKit (BSD), Host Grotesk (OFL).

@@ -9,9 +9,7 @@ class RealTypos {
         for ((r, row) in rows.withIndex()) for ((i, ch) in row.first.withIndex()) {
             cx[ch - 'a'] = (row.second + i + 0.5f) * 100f; cy[ch - 'a'] = (r + 0.5f) * 128f
         }
-        Glide.load(Hinglish.lines() + java.io.File("src/main/assets/words.txt").readLines().asSequence(), "en+hi")
-        Glide.protect = Hinglish.lines().map { it.substringBefore(' ') }.toHashSet()
-        if (!Pairs.ready) Pairs.load(java.io.File("src/main/assets/pairs.txt").readLines().asSequence())
+        TestWords.load()
     }
     /** Taps dead on the centre of each typed key: the hardest case, since nothing hints at the neighbour. */
     private fun centre(w: String) = Glide.Taps(FloatArray(w.length) { cx[w[it] - 'a'] }, FloatArray(w.length) { cy[w[it] - 'a'] }, cx, cy, 100f)
@@ -36,6 +34,7 @@ class RealTypos {
     private fun fix(w: String, taps: Glide.Taps?): String = AutoFix.fix(w) ?: Glide.correct(w, { false }, null, taps) ?: w
 
     @org.junit.Test fun report() {
+        Glide.hindi = 0.35f
         var plainOk = 0; var tapOk = 0
         val missPlain = ArrayList<String>(); val missTap = ArrayList<String>()
         for ((typo, want) in PAIRS) {
@@ -57,7 +56,7 @@ class RealTypos {
 
 class DictTest {
     @org.junit.Test fun dictionary() {
-        Glide.load(Hinglish.lines() + java.io.File("src/main/assets/words.txt").readLines().asSequence(), "en+hi")
+        TestWords.load()
         org.junit.Assert.assertTrue(Glide.size > 70000)
         for (w in "autocorrect uppercase configurable screenshot hello should selection keyboard priya shivani nahi".split(" ")) org.junit.Assert.assertTrue(w, Glide.known(w))
         for (w in "recieved definately thier somthing accross hte adn".split(" ")) org.junit.Assert.assertFalse(w, Glide.known(w))
