@@ -22,7 +22,9 @@ class Key(
     val weight: Float = 1f,
     val kind: Kind = Kind.CHAR,
     val alts: List<String> = emptyList(),
-    val letter: Boolean = false
+    val letter: Boolean = false,
+    /** Small text under the label, like the letters on a dialer. */
+    val sub: String = ""
 ) {
     val rect = RectF()
     val hint: String get() = alts.firstOrNull() ?: ""
@@ -70,6 +72,9 @@ class KeysView(
 
     /** Keys released a moment ago. They stay lit briefly so even the fastest tap is visible. */
     private val linger = ArrayList<Pair<Key, Long>>()
+
+    /** Dial pad: large digits. */
+    var pad = false
 
     var shift = 0
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -207,13 +212,19 @@ class KeysView(
                 else -> cText
             }
             text.textSize = when {
+                pad && k.kind == Kind.CHAR -> sp(27f)
                 k.kind == Kind.SPACE -> sp(if (skin.spaceText.isNotEmpty()) 14f else 12f)
                 k.kind == Kind.CHAR && s.length <= 2 -> sp(if (capsAlways) 23f else 22f)
                 k.kind == Kind.CHAR -> sp(18f)
                 s.length > 2 -> sp(14f)
                 else -> sp(20f)
             }
-            centerText(c, s, tmp.centerX(), tmp.centerY() + if (hints && k.hint.isNotEmpty()) dp(2f) else 0f)
+            centerText(c, s, tmp.centerX(), tmp.centerY() + (if (k.sub.isNotEmpty()) -dp(6f) else if (hints && k.hint.isNotEmpty()) dp(2f) else 0f))
+            if (k.sub.isNotEmpty()) {
+                text.textSize = sp(10f)
+                text.color = cDim
+                centerText(c, k.sub, tmp.centerX(), tmp.bottom - dp(9f))
+            }
 
             if (hints && k.hint.isNotEmpty()) {
                 text.textSize = sp(10f)

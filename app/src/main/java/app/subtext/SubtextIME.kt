@@ -59,7 +59,7 @@ class SubtextIME : InputMethodService() {
     private lateinit var keyBox: LinearLayout
     private lateinit var heatBtn: TextView
 
-    private enum class Board { LETTERS, SYM1, SYM2, EMOJI }
+    private enum class Board { LETTERS, SYM1, SYM2, EMOJI, NUM }
     private var board = Board.LETTERS
     private var shift = 0 // 0 off, 1 next letter, 2 caps lock
     private var keys: KeysView? = null
@@ -76,7 +76,9 @@ class SubtextIME : InputMethodService() {
     private var otpShown: Otp.Code? = null
     /** The correction space will apply to the word being typed: (typed, fix). Shown in the strip before it happens. */
     private var pendFix: Pair<String, String>? = null
-    private var numericField = false
+    /** Set in number, phone and date boxes, which get a dial pad and nothing else. */
+    private var pad: NumPad.Type? = null
+    private val numericField get() = pad != null
     /** When the keyboard last changed the text itself. Later cursor moves come from the app or the user's finger. */
     private var ownAt = 0L
     private fun mark() { ownAt = android.os.SystemClock.uptimeMillis() }
@@ -339,8 +341,8 @@ class SubtextIME : InputMethodService() {
         wordsOn = Store.flag(this, "words") && !secure && (cls == InputType.TYPE_CLASS_TEXT || t == InputType.TYPE_NULL) &&
                 v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS && v != InputType.TYPE_TEXT_VARIATION_URI &&
                 v != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
-        numericField = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME
-        board = if (numericField) Board.SYM1 else Board.LETTERS
+        pad = NumPad.typeFor(t)
+        board = if (numericField) Board.NUM else Board.LETTERS
         if (shift != 2) shift = 0
         buildChips()
         buildKeys()
@@ -498,9 +500,10 @@ class SubtextIME : InputMethodService() {
 
     /** Password fields get plain keys only. */
     private fun applyBar() {
-        aiBox.visibility = if (secure) View.GONE else View.VISIBLE
+        val plain = secure || numericField
+        aiBox.visibility = if (plain) View.GONE else View.VISIBLE
         // Masked code boxes still get the one-tap code.
-        wordRow.visibility = if (secure && otpFor() == null) View.GONE else View.VISIBLE
+        wordRow.visibility = if (plain && otpFor() == null) View.GONE else View.VISIBLE
         refreshStrip()
     }
 
@@ -530,7 +533,7 @@ class SubtextIME : InputMethodService() {
     /** A recent, unused screenshot that fits this app, whatever is in the box. */
     private fun shotReady(): Shots.Shot? {
         val s = shot ?: return null
-        if (secure || gifSearch != null || !Store.flag(this, "shots")) return null
+        if (secure || numericField || gifSearch != null || !Store.flag(this, "shots")) return null
         if (System.currentTimeMillis() - s.at > Shots.TTL) { shot = null; shotThumb = null; return null }
         return if (ChatParse.blocked(currentInputEditorInfo?.packageName)) null else s
     }
@@ -609,7 +612,7 @@ class SubtextIME : InputMethodService() {
 
     /** The strip shows word suggestions while a word is in progress, and the AI actions the rest of the time. ✦ flips it. */
     private fun refreshStrip() {
-        val actions = !secure && (forceActions || !hasWords)
+        val actions = !secure && !numericField && (forceActions || !hasWords)
         actionScroll.visibility = if (actions) View.VISIBLE else View.GONE
         wordsBox.visibility = if (actions) View.GONE else View.VISIBLE
         barToggle.text = if (actions && hasWords) "Aa" else "✦"
@@ -1284,7 +1287,23 @@ class SubtextIME : InputMethodService() {
         val side = if (land) 0 else (resources.displayMetrics.widthPixels * 0.17f).toInt()
         val hand = Store.num(this, "onehand", 0)
         keyBox.setPadding(if (hand == 2) side else 0, 0, if (hand == 1) side else 0, 0)
+        val padH = if (land) h else (h * 1.14f).toInt()
         val rows: List<KeyRow> = when (board) {
+            Board.NUM -> {
+                val type = pad ?: NumPad.Type.PLAIN
+                val phone = type == NumPad.Type.PHONE
+                NumPad.layout(type).map { r ->
+                    KeyRow(r.map { s ->
+                        when (s) {
+                            NumPad.BACK -> Key(s, "", 1f, Kind.BACK)
+                            NumPad.ENTER -> Key(s, "", 1f, Kind.ENTER)
+                            NumPad.SPACE -> Key(s, " ")
+                            else -> Key(s, s, 1f, Kind.CHAR, if (phone) NumPad.phoneHold[s] ?: emptyList() else emptyList(),
+                                sub = if (phone && !land) NumPad.dialLetters[s] ?: "" else "")
+                        }
+                    })
+                }
+            }
             Board.LETTERS -> (if (Store.flag(this, "numrow", false)) listOf(KeyRow(chars("1234567890".map { it.toString() }))) else emptyList()) + listOf(
                 KeyRow(letters("qwertyuiop")),
                 KeyRow(letters("asdfghjkl"), 18f),
@@ -1308,8 +1327,9 @@ class SubtextIME : InputMethodService() {
                 listOf(bottom("?123", "sym1", true))
             }
         }
-        val v = KeysView(this, rows, h, keyListener, Store.haptic(this), Store.flag(this, "sound", false), Store.flag(this, "popups"), skin, Store.flag(this, "hints", false), Store.flag(this, "capkeys", false),
+        val v = KeysView(this, rows, if (board == Board.NUM) padH else h, keyListener, Store.haptic(this), Store.flag(this, "sound", false), Store.flag(this, "popups") && board != Board.NUM, skin, Store.flag(this, "hints", false), Store.flag(this, "capkeys", false),
             listOf(220L, 320L, 450L)[Store.num(this, "holdms", 1).coerceIn(0, 2)])
+        v.pad = board == Board.NUM
         v.shift = shift
         v.accent = mode.color
         v.enterLabel = enterLabel()
