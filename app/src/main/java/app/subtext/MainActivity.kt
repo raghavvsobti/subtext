@@ -274,8 +274,6 @@ class MainActivity : Activity() {
         shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(shell)
         render()
-        Updater.schedule(this)
-        if (System.currentTimeMillis() - Updater.checkedAt(this) > 12 * 60 * 60 * 1000L) lookForUpdate(false)
     }
 
     override fun onResume() { super.onResume(); if (tab == 0) render(false) }
@@ -354,15 +352,6 @@ class MainActivity : Activity() {
             button(setup, "Open App info") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
         }
 
-        val up = Updater.known(this)
-        val uc = card(if (up != null) "Update to " + up.name else "Updates", "You have version " + Updater.currentName(this) + ". New versions come from Subtext's GitHub releases.")
-        if (up != null && up.notes.isNotBlank()) text(uc, up.notes.take(400), 13.5f, Color.WHITE, bottom = 4)
-        val state = updNote.ifEmpty { Store.str(this, "upd_state") }
-        if (state.isNotEmpty()) text(uc, state, 13f, amber, top = 2)
-        if (up != null) button(uc, "Update now", true) { updateNow(up) }
-        else button(uc, "Check for updates") { lookForUpdate(true) }
-        toggle(uc, "Install updates by itself", "Overnight, while charging on Wi-Fi. Needs Android 12 or later, and one update installed by hand first.", "upd_auto", false)
-
         val bank = card("Banking apps", "Some banks, like Axis Mobile, refuse to open while any app has accessibility on. Subtext's chat reader uses accessibility, so turn it off before banking and on again after. Subtext never reads banking apps either way.")
         text(bank, "Fastest way: set a shortcut once.", 13.5f, Color.WHITE, true, top = 2, bottom = 4)
         steps(bank, listOf(
@@ -421,36 +410,6 @@ class MainActivity : Activity() {
             if (t.isNotEmpty()) { Store.setManual(this, t); toast("Loaded for 15 minutes. Open the keyboard and tap Reply.") }
         }
         field(tryIt, "Test the keyboard", "Type here", "")
-    }
-
-    private var updNote = ""
-
-    private fun lookForUpdate(loud: Boolean) {
-        if (loud) { updNote = "Checking…"; if (tab == 0) render(false) }
-        io.execute {
-            val msg = try { if (Updater.check(this) == null) "You have the latest version." else "" } catch (e: Exception) {
-                if (e is java.net.UnknownHostException) "No connection. Check your internet." else e.message ?: "The check failed."
-            }
-            runOnUiThread { val had = updNote; updNote = if (loud) msg else had; if (tab == 0 && !isFinishing && currentFocus !is EditText) render(false) }
-        }
-    }
-
-    private fun updateNow(info: Updater.Info) {
-        if (!packageManager.canRequestPackageInstalls()) {
-            toast("Allow Subtext to install updates, then tap Update now again.")
-            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-            return
-        }
-        Store.setStr(this, "upd_state", "")
-        updNote = "Downloading " + info.name + "…"
-        render(false)
-        io.execute {
-            val msg = try {
-                // A newer release may be out since the last check, and the download is always the newest.
-                Updater.install(this, Updater.download(this, Updater.check(this) ?: info)); "Installing…"
-            } catch (e: Exception) { e.message ?: "The update failed." }
-            runOnUiThread { updNote = msg; if (tab == 0) render(false) }
-        }
     }
 
     // ------------------------------------------------------------------ AI

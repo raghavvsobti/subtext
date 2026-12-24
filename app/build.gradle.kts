@@ -11,8 +11,8 @@ android {
         applicationId = "app.subtext"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 28   // CI passes 1000 + its run number
-        versionName = "4.5"
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 29   // CI passes 1000 + its run number
+        versionName = "4.6"
     }
     // The release key stays off GitHub. keystore.properties holds storeFile, storePassword, keyAlias and keyPassword.
     // Without it, release builds are signed with your local debug key.

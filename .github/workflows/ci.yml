@@ -2,7 +2,7 @@ name: CI
 
 # Every push and pull request runs the unit tests and lint. A push to main with
 # "apk" in the commit message, or a manual run, also builds a signed APK and
-# publishes it as the latest GitHub release. Installed apps update from there.
+# publishes it as the latest GitHub release.
 on:
   push:
     branches: [main]
