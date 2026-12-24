@@ -53,7 +53,25 @@ fun appLabel(c: Context, pkg: String): String = try {
 
 /** Catches codes in new notifications: SMS, email, WhatsApp, banking apps. */
 class OtpListener : NotificationListenerService() {
+    companion object {
+        @Volatile private var connected = false
+        private var askedAt = 0L
+
+        /** Android sometimes leaves the listener unbound after an app update. Ask for it back, once a minute at most. */
+        fun wake(c: Context) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (connected || (askedAt != 0L && now - askedAt < 60_000)) return
+            val on = android.provider.Settings.Secure.getString(c.contentResolver, "enabled_notification_listeners") ?: ""
+            if (!on.contains(c.packageName)) return
+            askedAt = now
+            try { requestRebind(android.content.ComponentName(c, OtpListener::class.java)) } catch (e: Exception) { }
+        }
+    }
+
+    override fun onListenerDisconnected() { connected = false }
+
     override fun onListenerConnected() {
+        connected = true
         try {
             activeNotifications?.sortedBy { it.postTime }?.forEach { handle(it) }
         } catch (e: Exception) { }

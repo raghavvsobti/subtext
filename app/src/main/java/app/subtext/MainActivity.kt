@@ -693,7 +693,7 @@ class MainActivity : Activity() {
             button(oc, "Allow notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             text(oc, "Blocked as a restricted setting? Use Allow restricted settings in App info, as with the chat reader.", 12f, dim, top = 4)
         }
-        text(oc, "On newer Android versions the system can hide codes inside notifications from other apps. SMS codes are not affected.", 12f, dim, top = 8)
+        text(oc, "Android 15 and later hide codes inside notifications from other apps, and Android 17 delays some SMS codes. If a code does not show, copy it. In a number box it appears above the keys, ready to paste.", 12f, dim, top = 8)
 
         val sc = card("Recent screenshot", "Take a screenshot, open a chat, and it shows above the keys for 5 minutes. Tap Paste to add it. With text already typed, tap the small thumbnail next to 📋, or hold it to dismiss. It stays on this phone until you do.")
         toggle(sc, "Offer my latest screenshot", "", "shots")
