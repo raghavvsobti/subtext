@@ -1,0 +1,38 @@
+package app.subtext
+
+import android.app.job.JobScheduler
+import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Opens the real app and the real keyboard on simulated Android versions, so a crash at launch fails the build. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [26, 31, 34])
+class LaunchTest {
+    private fun views(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
+
+    @org.junit.Test fun appOpensOnEveryTab() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        for (tab in listOf("AI", "Typing", "You", "Home")) {
+            val t = views(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == tab }
+            t.performClick()
+            assertTrue(tab, views(a.window.decorView).size > 20)
+        }
+    }
+
+    /** Android 14 refuses a job that waits for a network unless the app holds this permission. It once stopped the app from opening. */
+    @org.junit.Test fun networkJobHasItsPermission() {
+        val c = RuntimeEnvironment.getApplication()
+        val asked = c.packageManager.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions.toList()
+        assertTrue(asked.contains("android.permission.ACCESS_NETWORK_STATE"))
+        Updater.schedule(c)
+        assertNotNull((c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).getPendingJob(7))
+    }
+}

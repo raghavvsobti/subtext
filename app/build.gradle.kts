@@ -11,8 +11,8 @@ android {
         applicationId = "app.subtext"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 29   // CI passes 1000 + its run number
-        versionName = "5.0"
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 30   // CI passes 1000 + its run number
+        versionName = "5.0.1"
     }
     // The release key stays off GitHub. keystore.properties holds storeFile, storePassword, keyAlias and keyPassword.
     // Without it, release builds are signed with your local debug key.
@@ -38,8 +38,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     lint { abortOnError = false }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("org.json:json:20240303")
 }

@@ -274,7 +274,8 @@ class MainActivity : Activity() {
         shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(shell)
         render()
-        Updater.schedule(this)
+        // An update check must never stop the app from opening.
+        try { Updater.schedule(this) } catch (e: Exception) { Store.setStr(this, "upd_state", "Daily update checks are off: " + (e.message ?: "").take(80)) }
         if (System.currentTimeMillis() - Updater.checkedAt(this) > 12 * 60 * 60 * 1000L) lookForUpdate(false)
     }
 
