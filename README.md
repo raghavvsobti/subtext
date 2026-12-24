@@ -30,7 +30,7 @@ Vercel serves `landing/` as a static site.
 
 - Every push and pull request runs the tests and lint.
 - A push to `main` with `apk` in the commit message also builds a signed APK and publishes a GitHub release with `subtext.apk` and `update.json`. You can start the same build by hand: Actions, CI, Run workflow.
-- Phones look at the latest release twice a day at most and offer the update in the app. The website serves its own copy, `landing/subtext.apk`; an older copy updates itself after install.
+- Phones look at the latest release twice a day at most and offer the update in the app. The website links to the latest release too (set in `landing/download.js`). Until there is one, it serves its own copy, `landing/subtext.apk`.
 - A push that touches `landing/` redeploys the site through Vercel.
 
 The release job needs four repository secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Bump `versionName` in `app/build.gradle.kts` for each release. The version code comes from the CI run number.

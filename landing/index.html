@@ -233,13 +233,14 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px 30px;justify-content:space-bet
 @media(max-width:860px){.install .grid{grid-template-columns:1fr}}
 </style>
 <section class="install" id="install"><div class="wrap grid">
-  <div><h2>Put Subtext on your phone.</h2><a class="btn" href="subtext.apk" download>Download for Android</a><p class="note">About 1.5 MB. Android 8 or later. Installs from a file, not from Google Play. The app then updates itself from <a href="https://github.com/raghavvsobti/subtext/releases">GitHub releases</a>.</p></div>
+  <div><h2>Put Subtext on your phone.</h2><a class="btn" data-download="android" href="subtext.apk" download>Download for Android</a><p class="note">About 1.5 MB. Android 8 or later. Installs from a file, not from Google Play. The app then updates itself from <a href="https://github.com/raghavvsobti/subtext/releases">GitHub releases</a>.</p></div>
   <ol><li>Open the file and allow the install.</li><li>In the Subtext app, enable the keyboard and switch to it.</li><li>Turn on the chat reader. If Android blocks it, open App info, tap the three dots and choose Allow restricted settings.</li><li>Paste a Claude, Gemini or Grok key. The app links to each provider’s key page.</li></ol>
 </div>
 <footer><div class="wrap"><a href="https://github.com/raghavvsobti/subtext">Source on GitHub</a><span>Word list: wordfreq, CC BY-SA 4.0. GIFs powered by GIPHY.</span><a href="#main">Back to top</a></div><div class="word" aria-hidden="true"><span>S</span><span>u</span><span>b</span><span>t</span><span>e</span><span>x</span><span>t</span></div></footer>
 </section>
 </main>
 <script type="importmap">{"imports":{"three":"./lib/three.js"}}</script>
+<script src="download.js"></script>
 <script src="app.js"></script>
 <script src="lens.js"></script>
 <script type="module" src="board.js"></script>
