@@ -53,4 +53,29 @@ class LaunchTest {
         }
         ime.onDestroy()
     }
+
+    @org.junit.Test fun emojiSearchShowsResultsAsYouType() {
+        val ime = Robolectric.buildService(SubtextIME::class.java).create().get()
+        val v = ime.onCreateInputView()
+        val e = android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT; packageName = "com.example.chat" }
+        ime.onStartInput(e, false); ime.onStartInputView(e, false)
+        val keys = SubtextIME::class.java.getDeclaredField("keyListener").apply { isAccessible = true }.get(ime) as KeyListener
+        Store.setNum(ime, "media_tab", 0)
+        fun wait(what: String, ok: () -> Boolean) {
+            for (i in 0 until 100) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); if (ok()) return; Thread.sleep(50) }
+            fail(what)
+        }
+        fun shown() = views(v).filter { it.isShown || it.visibility == View.VISIBLE }.filterIsInstance<TextView>()
+        keys.onSwitch("emoji")
+        wait("search bar") { views(v).any { it.contentDescription == "Search emoji" } }
+        views(v).first { it.contentDescription == "Search emoji" }.performClick()
+        wait("search box") { shown().any { it.text.toString().contains("SEARCH EMOJI") } }
+        wait("dictionary") { EmojiFind.ready }
+        for (c in "birtbday") keys.onChar(c.toString())
+        wait("results") { shown().any { it.text.toString() == "🎂" } }
+        assertTrue(shown().any { it.text.toString() == "birtbday▌" })
+        keys.onEnter()
+        assertFalse(shown().any { it.text.toString().contains("SEARCH EMOJI") })
+        ime.onDestroy()
+    }
 }

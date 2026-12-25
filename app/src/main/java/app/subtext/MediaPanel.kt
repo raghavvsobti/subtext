@@ -44,6 +44,8 @@ class MediaPanel(private val ctx: Context, private val skin: Skin, private val a
         fun close()
         /** Type a GIF search with the keyboard. */
         fun searchGifs()
+        /** Type an emoji search with the keyboard. */
+        fun searchEmoji()
     }
 
     companion object {
@@ -214,6 +216,14 @@ class MediaPanel(private val ctx: Context, private val skin: Skin, private val a
             t.setOnClickListener { pick(i) }
             cats.addView(t, LinearLayout.LayoutParams(0, -1, 1f))
         }
+        val find = label("🔎  Search emoji: birthday, boat, dil", 13.5f, skin.dim).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14f), 0, dp(14f), 0)
+            background = round(skin.keyAlt, 16f)
+            contentDescription = "Search emoji"
+            setOnClickListener { host.searchEmoji() }
+        }
+        col.addView(find, LinearLayout.LayoutParams(-1, dp(32f)).apply { marginStart = dp(3f); marginEnd = dp(3f); bottomMargin = dp(2f) })
         col.addView(cats, LinearLayout.LayoutParams(-1, dp(36f)))
         col.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
         body.addView(col)

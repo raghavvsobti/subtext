@@ -45,6 +45,8 @@ class SubtextIME : InputMethodService() {
     private lateinit var aiBox: LinearLayout
     private lateinit var chipRow: LinearLayout
     private lateinit var chipScroll: HorizontalScrollView
+    private lateinit var findRow: LinearLayout
+    private lateinit var findScroll: HorizontalScrollView
     private lateinit var toolRow: LinearLayout
     private lateinit var toolScroll: HorizontalScrollView
     private lateinit var actionRow: LinearLayout
@@ -207,6 +209,9 @@ class SubtextIME : InputMethodService() {
         cardRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         cardScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; addView(cardRow) }
         aiBox.addView(cardScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4f) })
+        findRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        findScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; addView(findRow) }
+        aiBox.addView(findScroll, LinearLayout.LayoutParams(-1, dp(50f)))
         aiBox.addView(chipScroll, LinearLayout.LayoutParams(-1, dp(40f)))
         aiBox.addView(toolScroll, LinearLayout.LayoutParams(-1, dp(40f)))
 
@@ -338,7 +343,8 @@ class SubtextIME : InputMethodService() {
         lastFix = null
         lastGlide = null
         pendingSpace = false
-        gifSearch = null
+        // Some apps restart the box after every emoji. The search stays open then.
+        if (!restarting && gifSearch != null) { gifSearch = null; clearCards() }
         MediaPanel.expanded = false
         wordsOn = Store.flag(this, "words") && !secure && (cls == InputType.TYPE_CLASS_TEXT || t == InputType.TYPE_NULL) &&
                 v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS && v != InputType.TYPE_TEXT_VARIATION_URI &&
@@ -504,11 +510,11 @@ class SubtextIME : InputMethodService() {
     /** Password fields get plain keys only. */
     private fun applyBar() {
         val plain = secure || numericField
-        aiBox.visibility = if (plain) View.GONE else View.VISIBLE
+        aiBox.visibility = if (plain && gifSearch == null) View.GONE else View.VISIBLE
         // Number and masked boxes still get the one-tap code. Number boxes also get what you last copied.
         val offer = plain && (otpFor() != null || clipFor() != null)
         if (offer && numericField) padRow = true
-        wordRow.visibility = if (plain && !offer && !padRow) View.GONE else View.VISIBLE
+        wordRow.visibility = if (plain && !offer && !padRow || gifSearch != null) View.GONE else View.VISIBLE
         barToggle.visibility = if (plain) View.GONE else View.VISIBLE
         refreshStrip()
     }
@@ -809,6 +815,7 @@ class SubtextIME : InputMethodService() {
         stopPulse()
         cardRow.removeAllViews()
         cardScroll.visibility = View.GONE
+        findScroll.visibility = View.GONE
     }
 
     private fun cardBox(wide: Boolean, tappable: Boolean): LinearLayout {
@@ -1663,22 +1670,71 @@ class SubtextIME : InputMethodService() {
     private var pendingGifQuery: String? = null
 
     /** Letter keys type into a GIF search instead of the app. */
-    private fun startGifSearch() {
+    /** True while the search box looks for emoji. False means GIFs. */
+    private var emojiFind = false
+
+    private fun startSearch(forEmoji: Boolean) {
         gifSearch = StringBuilder()
+        emojiFind = forEmoji
         board = Board.LETTERS
+        shift = 0
         buildKeys()
         clearCards()
         val box = cardBox(true, false)
-        box.addView(TextView(this).apply { text = "🔎 SEARCH GIFS"; textSize = 10f; letterSpacing = 0.09f; typeface = Typeface.DEFAULT_BOLD; setTextColor(tint(mode.color)) })
+        box.addView(TextView(this).apply { text = if (forEmoji) "🔎 SEARCH EMOJI" else "🔎 SEARCH GIFS"; textSize = 10f; letterSpacing = 0.09f; typeface = Typeface.DEFAULT_BOLD; setTextColor(tint(mode.color)) })
         gifQueryLabel = TextView(this).apply { textSize = 16f; setTextColor(skin.text) }
         box.addView(gifQueryLabel)
-        addMini("Search\n⏎") { runGifSearch() }
-        addMini("✕\nCancel") { gifSearch = null; clearCards(); idleStatus() }
+        // Room for the close button beside the box.
+        box.layoutParams = box.layoutParams.apply { width = resources.displayMetrics.widthPixels - dp(if (forEmoji) 106f else 190f) }
+        if (!forEmoji) addMini("Search\n⏎") { runGifSearch() }
+        addMini(if (forEmoji) "✕\nClose" else "✕\nCancel") { endSearch() }
+        applyBar()
+        if (forEmoji && !EmojiFind.ready) Thread {
+            try {
+                val paint = android.graphics.Paint()
+                assets.open("emoji_words.txt").bufferedReader().useLines { EmojiFind.load(it) { e -> paint.hasGlyph(e) } }
+            } catch (e: Exception) { }
+            main.post { if (gifSearch != null && emojiFind) showGifQuery() }
+        }.start()
         showGifQuery()
         say("")
     }
 
-    private fun showGifQuery() { gifQueryLabel?.text = (gifSearch?.toString() ?: "") + "▌" }
+    /** Closes the search box and goes back to your message. */
+    private fun endSearch() {
+        gifSearch = null
+        clearCards()
+        idleStatus()
+        board = if (numericField) Board.NUM else Board.LETTERS
+        buildKeys()
+        applyBar()
+        updateCaps()
+    }
+
+    private fun showGifQuery() {
+        val q = gifSearch?.toString() ?: ""
+        gifQueryLabel?.text = q + "▌"
+        if (gifSearch == null || !emojiFind) return
+        val found = if (q.isBlank()) (Store.recentEmoji(this) + listOf("😂", "❤️", "🙏", "👍", "🎂", "🎉", "🔥", "😍", "😭", "🥳")).distinct().take(24) else EmojiFind.find(q)
+        findRow.removeAllViews()
+        findScroll.scrollTo(0, 0)
+        findScroll.visibility = View.VISIBLE
+        if (found.isEmpty()) {
+            findRow.addView(TextView(this).apply {
+                text = if (EmojiFind.ready) "No emoji for “${q.trim()}”. Try another word." else "Loading emoji…"
+                textSize = 13f; setTextColor(skin.dim); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(13f), 0, dp(13f), 0)
+            }, LinearLayout.LayoutParams(-2, -1))
+        }
+        for (e in found) findRow.addView(TextView(this).apply {
+            text = e
+            textSize = 27f
+            gravity = Gravity.CENTER
+            setTextColor(skin.text)
+            background = pressable(Color.TRANSPARENT, 10f)
+            // The search stays open, so you add several in a row.
+            setOnClickListener { tick(it); mediaHost.commit(e); Store.addRecentEmoji(this@SubtextIME, e) }
+        }, LinearLayout.LayoutParams(dp(48f), -1))
+    }
 
     private fun runGifSearch() {
         val q = gifSearch?.toString()?.trim() ?: return
@@ -1689,11 +1745,13 @@ class SubtextIME : InputMethodService() {
         Store.setNum(this, "media_tab", 1)
         board = Board.EMOJI
         buildKeys()
+        applyBar()
     }
 
     private val mediaHost = object : MediaPanel.Host {
         override fun close() { board = if (numericField) Board.NUM else Board.LETTERS; buildKeys(); updateCaps() }
-        override fun searchGifs() = startGifSearch()
+        override fun searchGifs() = startSearch(false)
+        override fun searchEmoji() = startSearch(true)
         override fun commit(text: String) {
             lastFix = null; lastGlide = null; pendingSpace = false
             currentInputConnection?.commitText(text, 1)
@@ -1717,6 +1775,7 @@ class SubtextIME : InputMethodService() {
 
     /** Names the enter key after what the text box wants: Go, Search, Send, Next or Done. */
     private fun enterLabel(): String {
+        if (gifSearch != null) return if (emojiFind) "Done" else "Search"
         val info = currentInputEditorInfo ?: return "⏎"
         if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return "⏎"
         info.actionLabel?.toString()?.trim()?.takeIf { it.isNotEmpty() && it.length <= 7 }?.let { return it }
@@ -1768,11 +1827,13 @@ class SubtextIME : InputMethodService() {
         override fun onBack(word: Boolean) {
             mark()
             val q = gifSearch
-            if (q != null) { if (q.isNotEmpty()) q.setLength(q.length - 1); showGifQuery(); return }
+            if (q != null) { if (word) q.setLength(q.toString().trimEnd().lastIndexOf(' ') + 1) else if (q.isNotEmpty()) q.setLength(q.length - 1); showGifQuery(); return }
             delete(word)
         }
         override fun onShift() = tapShift()
         override fun onSwitch(target: String) {
+            // The emoji key closes a search and brings the board back.
+            if (target == "emoji" && gifSearch != null) { gifSearch = null; clearCards(); idleStatus(); board = Board.EMOJI; buildKeys(); applyBar(); return }
             board = if (numericField && target != "emoji" && gifSearch == null) Board.NUM else when (target) { "sym1" -> Board.SYM1; "sym2" -> Board.SYM2; "emoji" -> Board.EMOJI; else -> Board.LETTERS }
             buildKeys()
             updateCaps()
@@ -1789,7 +1850,7 @@ class SubtextIME : InputMethodService() {
                 updateCaps()
             }
         }
-        override fun onEnter() { mark(); if (gifSearch != null) runGifSearch() else enter() }
+        override fun onEnter() { mark(); if (gifSearch == null) enter() else if (emojiFind) endSearch() else runGifSearch() }
         override fun onCursor(dir: Int) {
             mark()
             clearTaps()
