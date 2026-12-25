@@ -19,6 +19,7 @@ class LaunchTest {
     private fun views(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
 
     @org.junit.Test fun appOpensOnEveryTab() {
+        Store.setNum(RuntimeEnvironment.getApplication(), "tour", 2)
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         for (tab in listOf("AI", "Typing", "You", "Home")) {
             val t = views(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == tab }
@@ -77,5 +78,48 @@ class LaunchTest {
         keys.onEnter()
         assertFalse(shown().any { it.text.toString().contains("SEARCH EMOJI") })
         ime.onDestroy()
+    }
+
+    @org.junit.Test fun firstInstallGetsTheTourAndItSetsThemeAndSize() {
+        val c = RuntimeEnvironment.getApplication()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        fun all() = views(a.window.decorView)
+        fun tap(s: String) = (all().filterIsInstance<TextView>().firstOrNull { it.text.toString() == s } ?: throw AssertionError("no \"$s\" on this page")).let { var v: View = it; while (!v.hasOnClickListeners()) v = v.parent as View; v.performClick() }
+        tap("Show me around")
+        tap("Free. Dinner at 8?")
+        assertEquals(2, all().filterIsInstance<TextView>().count { it.text.toString() == "Free. Dinner at 8?" })
+        tap("Next")
+        tap("See the fix")
+        assertTrue(all().filterIsInstance<TextView>().any { it.text.toString() == FIXED })
+        tap("Next")
+        all().first { it.contentDescription == "Pearl" }.performClick()
+        assertEquals("pearl", Store.skin(c).id)
+        tap("Use Pearl")
+        assertEquals(1, all().filterIsInstance<KeysView>().size)
+        tap("Tall")
+        assertEquals(52, Store.num(c, "keyh", 0))
+        tap("Right thumb")
+        assertEquals(2, Store.num(c, "onehand", 0))
+        tap("Both hands")
+        // Leaving halfway: the tour comes back on the same page.
+        val again = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertTrue(views(again.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "Which size feels right?" })
+        tap("This feels right")
+        tap("Later")
+        @Suppress("DEPRECATION") a.onBackPressed()
+        assertTrue(all().filterIsInstance<TextView>().any { it.text.toString() == "Turn on the keyboard" })
+        tap("Later"); tap("Next"); tap("Start using Subtext")
+        assertTrue(all().filterIsInstance<TextView>().any { it.text.toString() == "Typing" })
+        assertEquals(2, Store.num(c, "tour", 0))
+        // Done once, it stays away.
+        val later = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertFalse(views(later.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "Show me around" })
+    }
+
+    @org.junit.Test fun anUpdateDoesNotStartTheTour() {
+        val c = RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(c.packageManager).getInternalMutablePackageInfo(c.packageName).apply { firstInstallTime = 1000; lastUpdateTime = 2000 }
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertFalse(views(a.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "Show me around" })
     }
 }

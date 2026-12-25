@@ -272,17 +272,39 @@ class MainActivity : Activity() {
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(48)) }
         scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(page) }
         shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(shell)
-        render()
+        main = shell
+        if (Tour.due(this)) startTour() else { setContentView(shell); render() }
         // An update check must never stop the app from opening.
         try { Updater.schedule(this) } catch (e: Exception) { Store.setStr(this, "upd_state", "Daily update checks are off: " + (e.message ?: "").take(80)) }
         if (System.currentTimeMillis() - Updater.checkedAt(this) > 12 * 60 * 60 * 1000L) lookForUpdate(false)
     }
 
-    override fun onResume() { super.onResume(); if (tab == 0) render(false) }
+    private lateinit var main: View
+    private var tour: Tour? = null
+
+    private fun startTour() {
+        val t = Tour(this) { openAi ->
+            tour = null
+            tab = if (openAi) 1 else 0
+            setContentView(main)
+            render()
+        }
+        tour = t
+        setContentView(t)
+    }
+
+    /** Opens a system screen. Some phones lack one of them, and the app stays open then. */
+    fun open(i: Intent) = try { startActivity(i) } catch (e: Exception) { toast("This phone does not offer that screen.") }
+
+    @Deprecated("The replacement needs Android 13")
+    override fun onBackPressed() { if (tour?.back() != true) @Suppress("DEPRECATION") super.onBackPressed() }
+
+    override fun onResume() { super.onResume(); if (tour != null) tour?.refresh() else if (tab == 0) render(false) }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // The keyboard picker is a dialog, so only the focus tells when it closes.
+        if (tour != null) { if (hasFocus) tour?.refresh(); return }
         if (hasFocus && tab == 0 && currentFocus !is EditText) render(false)
     }
 
@@ -307,9 +329,9 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ Home
 
-    private fun imeEnabled() = (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).enabledInputMethodList.any { it.packageName == packageName }
-    private fun imeSelected() = (Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: "").startsWith("$packageName/")
-    private fun readerOn() = (Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "").split(':').any { it.startsWith("$packageName/") }
+    fun imeEnabled() = (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).enabledInputMethodList.any { it.packageName == packageName }
+    fun imeSelected() = (Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: "").startsWith("$packageName/")
+    fun readerOn() = (Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "").split(':').any { it.startsWith("$packageName/") }
 
     private fun step(parent: LinearLayout, n: Int, done: Boolean, title: String, sub: String, onTap: () -> Unit) {
         val row = LinearLayout(this).apply {
@@ -757,6 +779,9 @@ class MainActivity : Activity() {
     private fun you() {
         val a = card("About me", "Facts the AI may use in replies, so it stops leaving blanks. Example: Sam, 27, designer in Dubai, into padel and coffee.")
         field(a, "", "A few facts about you", Store.str(this, "about"), 3) { Store.setStr(this, "about", it.take(300)) }
+
+        val w = card("Welcome tour", "How replies and four dots work, plus theme and size on a keyboard you type on.")
+        button(w, "Show the tour again") { Store.setNum(this, "tour_page", 0); startTour() }
 
         val v = card("My Voice", "Replies copy your texting style. Subtext collects your own messages from chats it reads. Edit the samples here, one per line.")
         toggle(v, "Learn from my sent messages", "", "learn")

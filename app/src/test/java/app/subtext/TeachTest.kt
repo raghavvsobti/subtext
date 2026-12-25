@@ -31,4 +31,9 @@ class TeachTest {
             "thik hai kal milte hain" to "thik hai kal milte hain"
         )) assertEquals(b, Live.type(a))
     }
+
+    @org.junit.Test fun theTourShowsWhatTheFixerDoes() {
+        assertEquals(FIXED, Fixer.text(TYPO, Fixer.Env()).text)
+        assertEquals("I'm going to Dubai", Fixer.text("im going yo dubai", Fixer.Env()).text)
+    }
 }
