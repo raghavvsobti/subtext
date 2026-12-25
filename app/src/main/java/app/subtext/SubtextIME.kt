@@ -497,7 +497,8 @@ class SubtextIME : InputMethodService() {
 
     private fun prevWord(head: String): String? = Fixer.prevWord(head)
 
-    private fun gapPx() = dp(listOf(4f, 10f, 24f)[Store.num(this, "gap", 1).coerceIn(0, 2)])
+    /** Extra space under the space bar row. None unless asked for: the keys already carry a 4dp margin. */
+    private fun gapPx() = dp(listOf(0f, 10f, 24f)[Store.num(this, "gap2", 0).coerceIn(0, 2)])
     private fun keyH() = Store.num(this, "keyh", 46).coerceIn(36, 64)
 
     /** Password fields get plain keys only. */

@@ -40,6 +40,7 @@ class LaunchTest {
         val ime = Robolectric.buildService(SubtextIME::class.java).create().get()
         val v = ime.onCreateInputView()
         assertTrue(views(v).size > 10)
+        assertEquals("no space under the space bar row", 0, v.paddingBottom)
         for (type in listOf(
             android.text.InputType.TYPE_CLASS_TEXT, android.text.InputType.TYPE_CLASS_NUMBER, android.text.InputType.TYPE_CLASS_PHONE,
             android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, android.text.InputType.TYPE_NULL

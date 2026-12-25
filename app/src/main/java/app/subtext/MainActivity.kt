@@ -699,7 +699,7 @@ class MainActivity : Activity() {
         showH(Store.num(this, "keyh", 46).coerceIn(36, 64))
         text(k, "Drag to resize. Hold ✦ on the keyboard to resize without leaving your chat.", 12.5f, dim, top = 4)
         segmented(k, "One-handed mode", listOf("Off", "Left", "Right"), Store.num(this, "onehand", 0)) { Store.setNum(this, "onehand", it) }
-        segmented(k, "Space under the keyboard", listOf("None", "Small", "Large"), Store.num(this, "gap", 1)) { Store.setNum(this, "gap", it) }
+        segmented(k, "Space under the keyboard", listOf("None", "Small", "Large"), Store.num(this, "gap2", 0)) { Store.setNum(this, "gap2", it) }
         k.addView(View(this), LinearLayout.LayoutParams(-1, dp(8)))
         toggle(k, "Slide to type", "", "glide")
         toggle(k, "Word suggestions", "Learns the words you use most.", "words")
