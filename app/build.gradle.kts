@@ -11,8 +11,8 @@ android {
         applicationId = "app.subtext"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 35   // CI passes 1000 + its run number
-        versionName = "5.4"
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 36   // CI passes 1000 + its run number
+        versionName = "5.5"
     }
     // The release key stays off GitHub. keystore.properties holds storeFile, storePassword, keyAlias and keyPassword.
     // Without it, release builds are signed with your local debug key.
@@ -40,7 +40,8 @@ android {
     lint { abortOnError = false }
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        unitTests.all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
+        // Every simulated Android version loads its own copy of the dictionary.
+        unitTests.all { it.maxHeapSize = "2g"; it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
     }
 }
 dependencies {

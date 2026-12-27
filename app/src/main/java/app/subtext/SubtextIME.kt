@@ -90,6 +90,9 @@ class SubtextIME : InputMethodService() {
     private var shot: Shots.Shot? = null
     private var shotThumb: android.graphics.Bitmap? = null
     private var shotShown = false
+    /** Set when screenshots are on but Android keeps the photos closed. The row then says so, once a day. */
+    private var askPhotos = false
+    private var askShown = false
     /** Small thumbnail beside the paste button, for when the box already holds text. */
     private var shotBtn: android.widget.ImageView? = null
     private var shotWatching = false
@@ -310,12 +313,21 @@ class SubtextIME : InputMethodService() {
         clearTaps()
         sysSuggest = null
         if (Store.flag(this, "otp")) OtpListener.wake(this)
-        if (Store.flag(this, "shots") && Shots.allowed(this)) {
-            scanShots()
-            if (!shotWatching) try {
-                contentResolver.registerContentObserver(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, shotObserver)
-                shotWatching = true
-            } catch (e: Exception) { }
+        if (Store.flag(this, "shots")) {
+            if (Shots.allowed(this)) {
+                askPhotos = false
+                if (!Store.flag(this, "shots_had", false)) Store.setFlag(this, "shots_had", true)
+                if (Store.flag(this, "shots_quiet", false)) Store.setFlag(this, "shots_quiet", false)
+                // Watch first, then look, so a screenshot saved in between is not missed.
+                if (!shotWatching) try {
+                    contentResolver.registerContentObserver(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, shotObserver)
+                    shotWatching = true
+                } catch (e: Exception) { }
+                scanShots()
+                // The phone is often still saving the picture when the keyboard opens.
+                main.removeCallbacks(shotScan)
+                main.postDelayed(shotScan, 1500)
+            } else askForPhotos()
         }
         if (Store.flag(this, "otp") && SmsCodes.allowed(this)) {
             io.execute { SmsCodes.scan(this) }
@@ -374,6 +386,7 @@ class SubtextIME : InputMethodService() {
         super.onFinishInputView(finishingInput)
         if (wordsDirty) { wordsDirty = false; Store.setUserWords(this, userWords) }
         if (shotWatching) { try { contentResolver.unregisterContentObserver(shotObserver) } catch (e: Exception) { }; shotWatching = false; main.removeCallbacks(shotScan) }
+        askPhotos = false
         if (langDirty) { langDirty = false; Store.setStr(this, "hindi_prior", langNow.toString()) }
         if (pairsDirty) { pairsDirty = false; Store.setUserPairs(this, Pairs.mineSnapshot()) }
         if (smsWatching) { try { contentResolver.unregisterContentObserver(smsObserver) } catch (e: Exception) { }; smsWatching = false }
@@ -575,6 +588,21 @@ class SubtextIME : InputMethodService() {
         val before = currentInputConnection?.getTextBeforeCursor(16, 0)?.length ?: 0
         return if (before <= 12) c else null
     }
+
+    /** Three separate days at most for someone who never turned it on. Every day for someone who had it and lost it. The cross ends both. */
+    private fun askForPhotos() {
+        if (askPhotos || Store.flag(this, "shots_quiet", false)) return
+        val today = (System.currentTimeMillis() / 86_400_000L).toInt()
+        val n = Store.num(this, "shots_asked", 0)
+        if (Store.num(this, "shots_ask_day", 0) == today || n >= 3 && !Store.flag(this, "shots_had", false)) return
+        Store.setNum(this, "shots_ask_day", today)
+        Store.setNum(this, "shots_asked", n + 1)
+        askPhotos = true
+    }
+
+    private fun askFits(): Boolean = askPhotos && !secure && !numericField && gifSearch == null && wordsOn && board == Board.LETTERS &&
+        !ChatParse.blocked(currentInputEditorInfo?.packageName) &&
+        currentInputConnection?.getTextBeforeCursor(1, 0).isNullOrEmpty() && currentInputConnection?.getTextAfterCursor(1, 0).isNullOrEmpty()
 
     private fun scanShots() {
         if (!Store.flag(this, "shots") || !Shots.allowed(this) || io.isShutdown) return
@@ -1440,6 +1468,7 @@ class SubtextIME : InputMethodService() {
         if (sh != null) {
             shotShown = true
             val mins = ((System.currentTimeMillis() - sh.at) / 60000).toInt()
+            for (t in wordSlots) { val lp = t.layoutParams as LinearLayout.LayoutParams; if (lp.weight != 1f) { lp.weight = 1f; t.layoutParams = lp } }
             val labels = listOf(if (shotThumb == null) "🖼 Paste" else "Paste", if (mins < 1) "Screenshot, now" else "Screenshot, $mins min", "✕")
             for ((i, t) in wordSlots.withIndex()) {
                 t.text = labels[i]
@@ -1459,6 +1488,20 @@ class SubtextIME : InputMethodService() {
         }
         val copied = clipFor()?.takeIf { it.text != otp?.code }
         clipShown = copied
+        askShown = otp == null && copied == null && askFits()
+        if (askShown) {
+            val labels = listOf("Allow photos", "Screenshots off", "✕")
+            for ((i, t) in wordSlots.withIndex()) {
+                val lp = t.layoutParams as LinearLayout.LayoutParams
+                lp.weight = listOf(1.25f, 1.35f, 0.35f)[i]; t.layoutParams = lp
+                t.text = labels[i]
+                t.typeface = if (i == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                t.setTextColor(if (i == 0) tint(mode.color) else skin.dim)
+            }
+            hasWords = true
+            if (root != null) refreshStrip()
+            return
+        }
         // A copied number is often long, so it gets most of the row.
         val wide = otp == null && copied != null
         for ((i, t) in wordSlots.withIndex()) {
@@ -1601,6 +1644,16 @@ class SubtextIME : InputMethodService() {
                 clip != null -> insertClip(clip)
                 otp != null -> insertOtp(otp)
             }
+            return
+        }
+        if (askShown) {
+            askPhotos = false; askShown = false
+            if (i == 2) { Store.setFlag(this, "shots_quiet", true); showWords(); return }
+            try {
+                startActivity(Intent(this, MainActivity::class.java).putExtra("ask", "photos")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                requestHideSelf(0)
+            } catch (e: Exception) { say("Open Subtext, tab Typing, card Recent screenshot.", warn); showWords() }
             return
         }
         if (shotShown) {

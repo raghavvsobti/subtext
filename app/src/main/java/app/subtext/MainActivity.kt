@@ -277,7 +277,30 @@ class MainActivity : Activity() {
         // An update check must never stop the app from opening.
         try { Updater.schedule(this) } catch (e: Exception) { Store.setStr(this, "upd_state", "Daily update checks are off: " + (e.message ?: "").take(80)) }
         if (System.currentTimeMillis() - Updater.checkedAt(this) > 12 * 60 * 60 * 1000L) lookForUpdate(false)
+        asked(intent)
     }
+
+    private var photosSeen: Shots.Access? = null
+
+    /** Android's own question when it is still open to asking. Its settings page when it is not. */
+    private fun askPhotos() {
+        if (Shots.access(this) == Shots.Access.SOME) photoSettings() else requestPermissions(Shots.wanted, 42)
+    }
+
+    private fun photoSettings() {
+        toast("Permissions, then Photos and videos, then Always allow all")
+        open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
+    /** The keyboard sends people here to turn photo access on. */
+    private fun asked(i: Intent?) {
+        if (i?.getStringExtra("ask") != "photos") return
+        i.removeExtra("ask")
+        if (tour == null) { tab = 2; render() }
+        if (!Shots.allowed(this)) askPhotos()
+    }
+
+    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); asked(intent) }
 
     private lateinit var main: View
     private var tour: Tour? = null
@@ -299,7 +322,7 @@ class MainActivity : Activity() {
     @Deprecated("The replacement needs Android 13")
     override fun onBackPressed() { if (tour?.back() != true) @Suppress("DEPRECATION") super.onBackPressed() }
 
-    override fun onResume() { super.onResume(); if (tour != null) tour?.refresh() else if (tab == 0) render(false) }
+    override fun onResume() { super.onResume(); if (tour != null) tour?.refresh() else if (tab == 0 || tab == 2 && photosSeen != Shots.access(this)) render(false) }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -330,6 +353,34 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ Home
 
     fun imeEnabled() = (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).enabledInputMethodList.any { it.packageName == packageName }
+    fun notifOn() = (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains("$packageName/")
+
+    /** One access a feature needs, with the reason people see. */
+    class Need(val title: String, val why: String, val done: Boolean, val ask: () -> Unit)
+
+    /** What the features that are switched on still need from Android. A feature switched off in Typing asks for nothing. */
+    fun needs(): List<Need> {
+        val l = ArrayList<Need>()
+        if (Store.flag(this, "shots")) l.add(Need("Photos, for screenshots",
+            if (Shots.access(this) == Shots.Access.SOME) "Only some photos are shared. Choose Always allow all." else "Offers your latest screenshot to paste. Choose Allow all.",
+            Shots.allowed(this)) { askPhotos() })
+        if (Store.flag(this, "otp")) {
+            l.add(Need("SMS, for login codes", "Finds codes in your SMS for one-tap paste. Codes stay on this phone.", SmsCodes.allowed(this)) { requestPermissions(arrayOf(android.Manifest.permission.READ_SMS), 41) })
+            l.add(Need("Notifications, for app and email codes", "Finds codes in notifications. Codes stay on this phone.", notifOn()) { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
+        }
+        return l
+    }
+
+    /** Asks for everything missing in one go: Android's own questions first, then the notification screen. */
+    fun askAll() {
+        val ask = ArrayList<String>()
+        if (Store.flag(this, "shots") && Shots.access(this) == Shots.Access.NONE) ask.addAll(Shots.wanted)
+        if (Store.flag(this, "otp") && !SmsCodes.allowed(this)) ask.add(android.Manifest.permission.READ_SMS)
+        if (ask.isNotEmpty()) requestPermissions(ask.toTypedArray(), 43) else needs().firstOrNull { !it.done }?.ask?.invoke()
+    }
+
+    private fun showAccess() { if (tour != null) tour?.refresh() else render(false) }
+
     fun imeSelected() = (Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: "").startsWith("$packageName/")
     fun readerOn() = (Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "").split(':').any { it.startsWith("$packageName/") }
 
@@ -361,19 +412,24 @@ class MainActivity : Activity() {
         val p = Store.provider(this)
         val s1 = imeEnabled(); val s2 = imeSelected(); val s3 = readerOn()
         val s4 = Store.hasKey(this) && Store.model(this).isNotEmpty()
-        val doneCount = listOf(s1, s2, s3, s4).count { it }
-        val setup = card(if (doneCount == 4) "You are all set" else "Setup", "$doneCount of 4 steps done")
+        val needs = needs()
+        val total = 4 + needs.size
+        val doneCount = listOf(s1, s2, s3, s4).count { it } + needs.count { it.done }
+        val setup = card(if (doneCount == total) "You are all set" else "Setup", "$doneCount of $total steps done")
         step(setup, 1, s1, "Enable the Subtext keyboard", "Opens keyboard settings") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         step(setup, 2, s2, "Switch to Subtext", "Pick Subtext from the keyboard list") { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() }
         step(setup, 3, s3, "Turn on the chat reader", "Lets Subtext see the open chat when you ask") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         step(setup, 4, s4, "Connect an AI", "Get a " + p.label + " key. The AI tab has the links.") { tab = 1; render() }
+        for ((i, x) in needs.withIndex()) step(setup, 5 + i, x.done, x.title, x.why, x.ask)
+        if (needs.count { !it.done } > 1) button(setup, "Turn on photos and codes", true) { askAll() }
+        if (needs.any { !it.done }) text(setup, "Do not want one of these? Switch the feature off in Typing and it leaves this list.", 12.5f, dim, top = 8)
         if (s3) button(setup, "Turn off chat reader (for banking apps)") {
             ChatReaderService.instance?.turnOff()
             toast("Chat reader off.")
             render(false)
         }
-        if (!s3) {
-            text(setup, "Step 3 blocked by a \"Restricted setting\" or \"App was denied access\" notice? Open App info, tap the three dots at the top right, choose Allow restricted settings, then try again.", 12.5f, dim, top = 4)
+        if (!s3 || needs.any { !it.done }) {
+            text(setup, "A step blocked by a \"Restricted setting\" or \"App was denied access\" notice? Open App info, tap the three dots at the top right, choose Allow restricted settings, then try again.", 12.5f, dim, top = 4)
             button(setup, "Open App info") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
         }
 
@@ -751,7 +807,7 @@ class MainActivity : Activity() {
         val oc = card("One-tap codes", "When a verification code arrives, it shows above the keys. Tap it to fill the box. Codes stay on this phone, never go to the AI, and are forgotten after 10 minutes.")
         toggle(oc, "Show codes from SMS and notifications", "", "otp")
         val smsOk = SmsCodes.allowed(this)
-        val notifOk = (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
+        val notifOk = notifOn()
         text(oc, (if (smsOk) "● " else "○ ") + "SMS codes" + (if (smsOk) ": on" else ": needs SMS access"), 13.5f, if (smsOk) ok else amber, true, top = 8)
         if (!smsOk) button(oc, "Allow SMS access", true) { requestPermissions(arrayOf(android.Manifest.permission.READ_SMS), 41) }
         text(oc, (if (notifOk) "● " else "○ ") + "Codes from apps and email" + (if (notifOk) ": on" else ": needs notification access"), 13.5f, if (notifOk) ok else amber, true, top = 10)
@@ -761,13 +817,27 @@ class MainActivity : Activity() {
         }
         text(oc, "Android 15 and later hide codes inside notifications from other apps, and Android 17 delays some SMS codes. If a code does not show, copy it. In a number box it appears above the keys, ready to paste.", 12f, dim, top = 8)
 
-        val sc = card("Recent screenshot", "Take a screenshot, open a chat, and it shows above the keys for 5 minutes. Tap Paste to add it. With text already typed, tap the small thumbnail next to 📋, or hold it to dismiss. It stays on this phone until you do.")
+        val sc = card("Recent screenshot", "Take a screenshot, open a chat, and it shows above the keys for 10 minutes. Tap Paste to add it. With text already typed, tap the small thumbnail next to 📋, or hold it to dismiss. It stays on this phone until you do.")
         toggle(sc, "Offer my latest screenshot", "", "shots")
-        val shotsOk = Shots.allowed(this)
-        text(sc, if (shotsOk) "● Photo access: on" else "○ Needs photo access", 13.5f, if (shotsOk) ok else amber, true, top = 8)
-        if (!shotsOk) {
-            button(sc, "Allow photo access", true) { requestPermissions(arrayOf(Shots.permission), 42) }
-            text(sc, "Choose Allow all. With limited access, Android hides new screenshots from Subtext. Subtext looks only for screenshots from the last 5 minutes.", 12.5f, dim, top = 6)
+        val photos = Shots.access(this)
+        photosSeen = photos
+        text(sc, when (photos) {
+            Shots.Access.ALL -> "● Photo access: on"
+            Shots.Access.SOME -> "○ Only the photos you picked. New screenshots stay hidden."
+            Shots.Access.NONE -> "○ Photo access: off"
+        }, 13.5f, if (photos == Shots.Access.ALL) ok else amber, true, top = 8)
+        if (photos == Shots.Access.ALL) {
+            val found = text(sc, "Looking for a recent screenshot…", 12.5f, dim, top = 6)
+            io.execute {
+                val s = Shots.latest(this)
+                val line = if (s == null) "No screenshot in the last 10 minutes. Take one, then open this tab again."
+                    else "Found your screenshot from " + ((System.currentTimeMillis() - s.at) / 60000).coerceAtLeast(0) + " min ago. The keyboard offers it now."
+                runOnUiThread { found.text = line }
+            }
+        } else {
+            button(sc, if (photos == Shots.Access.SOME) "Open the photo setting" else "Allow photo access", true) { askPhotos() }
+            text(sc, if (photos == Shots.Access.SOME) "Tap Permissions, then Photos and videos, then Always allow all."
+                else "Choose Allow all. With Select photos, Android hides every new screenshot from Subtext. Subtext looks only for screenshots from the last 10 minutes.", 12.5f, dim, top = 6)
         }
 
         val sn = card("Snippets", "Saved lines you send often. One per line. Open them from the ⋯ menu on the keyboard. They use no tokens.")
@@ -823,11 +893,20 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, perms, results)
-        if (code == 41 || code == 42) {
+        if (code == 42) {
+            if (Shots.allowed(this)) toast("Done. Your next screenshot shows above the keys.")
+            else if (Shots.access(this) == Shots.Access.SOME || !shouldShowRequestPermissionRationale(Shots.permission)) photoSettings()
+            showAccess()
+        }
+        if (code == 43) {
+            showAccess()
+            if (Store.flag(this, "otp") && !notifOn()) { toast("Now switch on Subtext in this list"); open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
+        if (code == 41) {
             val asked = perms.firstOrNull() ?: return
             if (results.firstOrNull() != PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(asked))
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            render(false)
+            showAccess()
         }
     }
 

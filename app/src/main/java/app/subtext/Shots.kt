@@ -15,12 +15,26 @@ import java.io.File
 object Shots {
     class Shot(val id: Long, val uri: Uri, val at: Long, val mime: String)
 
-    const val TTL = 5 * 60 * 1000L
+    const val TTL = 10 * 60 * 1000L
+    private const val PICKED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+
+    /** SOME: Android shares only photos the user picked, so a new screenshot stays hidden. */
+    enum class Access { ALL, SOME, NONE }
 
     val permission: String
         get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
-    fun allowed(c: Context) = c.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    /** What to ask Android for. */
+    val wanted: Array<String>
+        get() = if (Build.VERSION.SDK_INT >= 34) arrayOf(permission, PICKED) else arrayOf(permission)
+
+    fun access(c: Context): Access = when {
+        c.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED -> Access.ALL
+        Build.VERSION.SDK_INT >= 34 && c.checkSelfPermission(PICKED) == PackageManager.PERMISSION_GRANTED -> Access.SOME
+        else -> Access.NONE
+    }
+
+    fun allowed(c: Context) = access(c) == Access.ALL
 
     fun latest(c: Context): Shot? {
         if (!allowed(c)) return null

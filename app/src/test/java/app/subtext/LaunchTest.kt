@@ -119,7 +119,21 @@ class LaunchTest {
         tap("Later")
         @Suppress("DEPRECATION") a.onBackPressed()
         assertTrue(all().filterIsInstance<TextView>().any { it.text.toString() == "Turn on the keyboard" })
-        tap("Later"); tap("Next"); tap("Start using Subtext")
+        tap("Later")
+        // Everything the features need is listed, and one button asks for it.
+        for (s in listOf("Photos, for screenshots", "SMS, for login codes", "Notifications, for app and email codes")) assertTrue(s, all().any { it is TextView && it.text.toString() == s })
+        tap("Turn on all 3")
+        val asked = org.robolectric.Shadows.shadowOf(a).lastRequestedPermission
+        assertTrue(asked.requestedPermissions.contains(Shots.permission) && asked.requestedPermissions.contains(android.Manifest.permission.READ_SMS))
+        org.robolectric.Shadows.shadowOf(c).grantPermissions(*asked.requestedPermissions)
+        a.onRequestPermissionsResult(43, asked.requestedPermissions, IntArray(asked.requestedPermissions.size))
+        assertEquals(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, org.robolectric.Shadows.shadowOf(a).nextStartedActivity.action)
+        assertEquals(2, all().count { it is TextView && it.text.toString() == "Done" })
+        assertTrue(all().any { it is TextView && it.text.toString() == "Turn it on" })
+        tap("Later"); tap("Next")
+        assertTrue(all().any { it is TextView && it.text.toString() == "Start using Subtext" })
+        tap("Start using Subtext")
+        assertTrue(all().any { it is TextView && it.text.toString() == "6 of 7 steps done" || it is TextView && it.text.toString() == "2 of 7 steps done" })
         assertTrue(all().filterIsInstance<TextView>().any { it.text.toString() == "Typing" })
         assertEquals(2, Store.num(c, "tour", 0))
         // Done once, it stays away.

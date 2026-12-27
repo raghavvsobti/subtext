@@ -26,10 +26,11 @@ import android.widget.TextView
 @SuppressLint("ViewConstructor")
 class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) -> Unit) : LinearLayout(a) {
     companion object {
-        const val PAGES = 8
+        const val PAGES = 9
         const val THEME = 3
         const val SIZE = 4
         const val TURN_ON = 5
+        const val ACCESS = 6
         /** Key heights to choose from. The slider covers what lies between. */
         val sizes = listOf("Small" to 40, "Standard" to 46, "Tall" to 52, "Extra tall" to 58)
 
@@ -116,7 +117,7 @@ class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) 
     fun back(): Boolean { if (page == 0) return false; go(page - 1); return true }
 
     /** Settings screens change what is done. Called when the app comes back into view. */
-    fun refresh() { if (page == TURN_ON || page == TURN_ON + 1) draw() }
+    fun refresh() { if (page in TURN_ON..ACCESS + 1) draw() }
 
     private fun draw() {
         top.removeAllViews(); body.removeAllViews(); nav.removeAllViews(); foot.removeAllViews()
@@ -129,7 +130,7 @@ class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) 
             setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { end(false) }
         })
         when (page) {
-            0 -> welcome(); 1 -> replies(); 2 -> typing(); THEME -> theme(); SIZE -> size(); TURN_ON -> turnOn(); 6 -> readerAndAi(); else -> last()
+            0 -> welcome(); 1 -> replies(); 2 -> typing(); THEME -> theme(); SIZE -> size(); TURN_ON -> turnOn(); ACCESS -> access(); ACCESS + 1 -> readerAndAi(); else -> last()
         }
         if (page > 0) nav.addView(press("Back", false) { go(page - 1) }, LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
         val label = when (page) {
@@ -137,10 +138,11 @@ class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) 
             THEME -> "Use " + Store.skin(a).name
             SIZE -> "This feels right"
             TURN_ON -> if (a.imeSelected()) "Next" else "Later"
+            ACCESS -> if (a.needs().all { it.done }) "Next" else "Later"
             PAGES - 1 -> "Start using Subtext"
             else -> "Next"
         }
-        nav.addView(press(label, page != TURN_ON || a.imeSelected()) { go(page + 1) }, LayoutParams(0, -2, 2f))
+        nav.addView(press(label, if (page == TURN_ON) a.imeSelected() else page != ACCESS || a.needs().all { it.done }) { go(page + 1) }, LayoutParams(0, -2, 2f))
     }
 
     private fun title(s: String, sub: String) {
@@ -296,6 +298,17 @@ class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) 
             if (a.imeEnabled()) (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() else a.open(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         }
         if (!on) text(body, "Android warns that a keyboard sees what you type. It shows this for every keyboard. Subtext keeps your typing on this phone, and sends text to your AI only when you use an AI button.", 14f, dim, top = 8)
+    }
+
+    private fun access() {
+        val needs = a.needs(); val left = needs.count { !it.done }
+        title(if (left == 0) "Screenshots and codes are on" else "Turn on screenshots and codes", if (left == 0) "They show above the keys when you need them." else "Without these, Subtext has no screenshot or login code to offer. Typing works either way.")
+        for ((i, x) in needs.withIndex()) row("${i + 1}", x.done, x.title, x.why) { x.ask() }
+        if (left > 0) {
+            body.addView(press(if (left == 1) "Turn it on" else "Turn on all $left", true) { a.askAll() }, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            text(body, "For photos choose Allow all. With Select photos, Android hides every new screenshot from Subtext.", 14f, dim, top = 12)
+            if (Build.VERSION.SDK_INT >= 33) text(body, "See \"Restricted setting\"? Open App info, tap the three dots, choose Allow restricted settings, then try again.", 14f, dim, top = 8)
+        }
     }
 
     private fun readerAndAi() {
