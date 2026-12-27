@@ -325,6 +325,7 @@ class SubtextIME : InputMethodService() {
             } catch (e: Exception) { }
         }
         forceActions = false
+        Fixer.reset()
         val t = info?.inputType ?: 0
         val cls = t and InputType.TYPE_MASK_CLASS
         val v = t and InputType.TYPE_MASK_VARIATION
@@ -1585,6 +1586,7 @@ class SubtextIME : InputMethodService() {
 
     private fun pickWord(i: Int) {
         mark()
+        Fixer.reset()
         val clip = clipShown
         val otp = otpShown
         if (otp != null || clip != null) {
@@ -1648,6 +1650,7 @@ class SubtextIME : InputMethodService() {
             if (ic.getTextBeforeCursor(g.length, 0)?.toString() == g) ic.deleteSurroundingText(g.length, 0)
             ic.commitText(word, 1)
             lastGlide = word
+            Fixer.reset()
             glideAlts = listOf(word) + glideAlts.filter { it != word }
         } else {
             val p = prefix()
@@ -1675,6 +1678,7 @@ class SubtextIME : InputMethodService() {
         lastFix = null
         ic.commitText((if (gap) " " else "") + words[0], 1)
         lastGlide = words[0]
+        Fixer.reset()
         glideAlts = words
         pendingSpace = true
         updateCaps()
@@ -2105,6 +2109,7 @@ class SubtextIME : InputMethodService() {
         ic.commitText(fix.first + fix.third, 1)
         ic.endBatchEdit()
         val k = fix.first.lowercase()
+        Fixer.reset()
         if (!k.contains(' ')) {
             val n = (undone[k] ?: 0) + 1
             undone[k] = n

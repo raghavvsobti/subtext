@@ -4,7 +4,7 @@ import java.io.InputStream
 
 /** Loads everything autocorrect knows, from the app's own files. */
 object Brain {
-    private const val LM_WORDS = 41057
+    private const val LM_WORDS = 45899
 
     fun load(tag: String, open: (String) -> InputStream) {
         open("names.txt").bufferedReader().useLines { Proper.load(it) }

@@ -729,7 +729,7 @@ class MainActivity : Activity() {
         k.addView(View(this), LinearLayout.LayoutParams(-1, dp(8)))
         toggle(k, "Slide to type", "", "glide")
         toggle(k, "Word suggestions", "Learns the words you use most.", "words")
-        toggle(k, "Autocorrect", "Uses where your finger landed, the words around it, and 100,000 words. Backspace undoes a fix.", "autofix")
+        toggle(k, "Autocorrect", "Uses where your finger landed, the words around it, and 116,000 words. Backspace undoes a fix.", "autofix")
         toggle(k, "Respect apps that turn off suggestions", "Off: autocorrect works in every chat app. On: apps that ask for no suggestions get none.", "respectapps", false)
         toggle(k, "Next-word suggestions", "Guesses your next word from the one before. Learns your own phrases.", "predict")
         toggle(k, "Use Android's spell checker", "Asks the phone's built-in spell checker too. Keeps names and rare words it knows, and offers fixes.", "syscheck")
@@ -818,7 +818,7 @@ class MainActivity : Activity() {
         }
 
         val pr = card("Privacy")
-        text(pr, "Subtext has no server. It reads the screen only when you tap an AI button, such as Reply, Decode or Starters, or Open in Claude. The chat text goes to the AI provider you picked, with your key, and nowhere else. GIF searches go to GIPHY. Subtext stays off in password fields and in the banking and password apps it recognises. One-tap codes from SMS and notifications are read on the phone, kept in memory for 10 minutes at most, and never sent anywhere. Suggestions are drafts. You decide what gets sent.\n\nWord list: wordfreq, CC BY-SA 4.0. Emoji list: Unicode.", 13f, dim)
+        text(pr, "Subtext has no server. It reads the screen only when you tap an AI button, such as Reply, Decode or Starters, or Open in Claude. The chat text goes to the AI provider you picked, with your key, and nowhere else. GIF searches go to GIPHY. Subtext stays off in password fields and in the banking and password apps it recognises. One-tap codes from SMS and notifications are read on the phone, kept in memory for 10 minutes at most, and never sent anywhere. Suggestions are drafts. You decide what gets sent.\n\nWord lists: wordfreq, CC BY-SA 4.0. IB-Emper hinglish-translit-v2, CC BY 4.0. Emoji list: Unicode.", 13f, dim)
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {

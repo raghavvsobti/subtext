@@ -1,6 +1,6 @@
 import json,re,csv,zipfile,collections,math,os
 R='raw/';az=re.compile(r"^[a-z]+(?:'[a-z]+)*$")
-en={l.split()[0]:float(l.split()[1]) for l in open('/home/claude/subtext/app/src/main/assets/words.txt')}
+en={l.split()[0]:float(l.split()[1]) for l in open('words_old.txt')}
 U={};NE=0
 for l in open('uni_en.tsv'):
     w,a,b,c,d=l.rstrip('\n').split('\t');U[w]=tuple(map(int,(a,b,c,d)));NE+=sum(U[w])

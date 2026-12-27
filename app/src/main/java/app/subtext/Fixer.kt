@@ -22,6 +22,18 @@ object Fixer {
 
     const val KEEP = 100
 
+    private val stretched = Regex("(.)\\1\\1")
+
+    /** The last few words as the fingers gave them, so the next word is able to settle a close call. */
+    private class Recent(val typed: String, val out: String, val cands: List<Touch.Cand>)
+    private val recent = ArrayDeque<Recent>()
+    private fun remember(typed: String, out: String, c: List<Touch.Cand>) = synchronized(recent) {
+        recent.addLast(Recent(typed, out, c)); while (recent.size > 40) recent.removeFirst()
+    }
+    /** After an undo, a swipe or a tapped suggestion the word stands. */
+    fun reset() = synchronized(recent) { recent.clear() }
+    @Volatile var backMargin = 1.7f
+
     /** The word right before the end of `head`, lowercase, if one sits there in the same sentence. */
     fun prevWord(head: String): String? {
         val t = head.trimEnd()
@@ -49,6 +61,25 @@ object Fixer {
         if (!whole) Glide.hindi = if (env.hinglish) Glide.hindiShare(head.takeLast(90), env.hindi) else 0f
         var rep = AutoFix.fix(word)
         val name = if (word == low) Proper.form(low) else null
+        // Finger positions, spelling and the sentence, judged together.
+        val plain = rep == null && Glide.ready && word.length in 2..18 && low.all { it in 'a'..'z' } && !word.drop(1).any { it.isUpperCase() } &&
+            !(word[0].isUpperCase() && !startsSentence(head)) && !stretched.containsMatchIn(low) && !Glide.isSlang(low)
+        var read: List<Touch.Cand>? = null
+        if (plain) {
+            val r = Touch.read(low, prevTwo(head), taps, env.count)
+            read = r
+            val isName = Proper.isName(low)
+            val sys = !Glide.valid(low) && env.sysValid(low)
+            val fix = if (sys) null else Touch.pick(r, Glide.known(low), isName)
+            if (fix != null) {
+                var f: String = if (env.names) Proper.form(fix) ?: fix else fix
+                if (word[0].isUpperCase()) f = f.replaceFirstChar { it.uppercase() }
+                if (f == "i" || f.startsWith("i ")) f = "I" + f.substring(1)
+                if (!whole) remember(low, f.lowercase(), r)
+                return Plan(f, "")
+            }
+            if (!whole) remember(low, low, r)
+        }
         if (rep == null && name != null) return Plan(if (env.names) name else null, "a name or a place")
         // A capital letter mid-sentence is most likely a name. Leave it alone.
         val nameLike = word[0].isUpperCase() && !startsSentence(head)
@@ -68,8 +99,9 @@ object Fixer {
                 known -> "a real word"
                 else -> "no close match found"
             }
-            if (!nameLike && !own && !sysValid && !odd) {
+            if (!nameLike && !own && !sysValid && !odd && !(read != null && known)) {
                 rep = Glide.correct(word, { env.count(it) in 2 until KEEP || Proper.isName(it) }, prevTwo(head), taps)
+                if (rep != null && read != null && !rep.contains(' ') && Touch.strain(low, rep, taps) > Touch.maxStrain + (if (Glide.lettersWithin(low, rep) && Glide.freqOf(rep) >= 5f) 0.35f else 0f)) rep = null
                 // Nothing found: use the spell checker's fix when it is a common word a small slip away.
                 if (rep == null && !known && !env.hinglish) {
                     val s2 = env.sysFix(low)
@@ -94,6 +126,30 @@ object Fixer {
         val ws = tail.value.split(' ')
         Glide.hindi = if (env.hinglish) Glide.hindiShare(text.takeLast(90), env.hindi) else 0f
         val open = tail.range.first == 0 || startsSentence(text.substring(0, tail.range.first))
+        val was = ws[ws.size - 2].lowercase()
+        val rec = synchronized(recent) { recent.lastOrNull { it.out == was } }
+        if (rec != null) {
+            if (env.count(rec.typed) >= KEEP || ws[ws.size - 2].let { it[0].isUpperCase() && !(ws.size == 2 && open) && !Proper.isName(was) }) return null
+            // Same scores as before, plus how well each candidate leads to the word that came after.
+            val prev = prevTwo(text.dropLast(ws.last().length + 1 + was.length))
+            val last = prev?.substringAfterLast(' ')
+            val b = if (last == null) Lm.START else Lm.id(last)
+            val next = Lm.id(ws.last().lowercase())
+            fun total(c: Touch.Cand): Float {
+                val w = c.word.substringAfterLast(' '); val p = if (c.word.contains(' ')) Lm.id(c.word.substringBefore(' ')) else b
+                val id = Lm.id(w)
+                return c.score + if (next <= Lm.NAME) 0f else if (id <= Lm.NAME) Lm.uni(next) else Lm.tri(p, id, next)
+            }
+            val now = rec.cands.firstOrNull { it.word == rec.out } ?: rec.cands[0]
+            val top = rec.cands.maxByOrNull { total(it) }!!
+            if (top.word == was || total(top) < total(now) + backMargin) return null
+            val old = ws[ws.size - 2]
+            var new = if (env.names) Proper.form(top.word) ?: top.word else top.word
+            if (new == "i" || new.startsWith("i ")) new = "I" + new.substring(1)
+            if (old[0].isUpperCase() && ws.size == 2 && open) new = new.replaceFirstChar { it.uppercase() }
+            remember(rec.typed, new.lowercase(), rec.cands)
+            return "$old ${ws.last()}" to "$new ${ws.last()}"
+        }
         val toks = ws.mapIndexed { i, w ->
             val low = w.lowercase(); val c = env.count(low)
             val name = w[0].isUpperCase() && !(i == 0 && open)

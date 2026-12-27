@@ -70,7 +70,13 @@ object Pairs {
 
 object Glide {
     /** `fe` and `fh`: how common the word is in English and in Hindi typed with English letters. 0 means it is not a word there. */
-    class W(val word: String, val letters: String, val fe: Float, val fh: Float) { val freq = maxOf(fe, fh) }
+    class W(val word: String, val letters: String, val fe: Float, val fh: Float) {
+        val freq = maxOf(fe, fh)
+        /** For a second spelling, like "acha": how much rarer it is than the usual one. */
+        var rarer = 0f
+        /** The letters you press for it: "you'd" is typed "youd". */
+        val keys = if (word.indexOf('\'') < 0) word else word.replace("'", "")
+    }
 
     private var words: List<W> = emptyList()
     private val byEnds = HashMap<Int, ArrayList<W>>()
@@ -89,6 +95,11 @@ object Glide {
     /** How common the word is in this context, or null when it is not a word. */
     private fun f(w: String): Float? = table[w]?.let { eff(it) }
     fun entry(w: String): W? = table[w]
+    fun context(w: W): Float = eff(w)
+    /** Words of one length by first letter, commonest first. */
+    fun ofLength(n: Int, first: Int): Array<W> = if (n in byKeys.indices) byKeys[n][first] else none
+    private val none = emptyArray<W>()
+    private var byKeys: Array<Array<Array<W>>> = emptyArray()
     private var byLen: Array<Array<W>> = emptyArray()
     private var common: Array<W> = emptyArray()
     /** Which word lists are loaded, e.g. "en" or "en+hi". */
@@ -99,6 +110,7 @@ object Glide {
     private var rareLong: Map<Char, Array<W>> = emptyMap()
     private val slang: Set<String> by lazy { SLANG.split(' ').toHashSet() }
     fun isGuarded(w: String) = guarded(w)
+    fun isSlang(w: String) = slang.contains(w)
     private fun guarded(w: String) = protect.contains(w) || slang.contains(w)
 
     /** Texting words the general word list lacks or ranks too low. */
@@ -128,7 +140,7 @@ object Glide {
             if (fe <= 0f && !hi) continue
             map[word] = W(word, squeeze(word), fe, if (hi) fh else 0f)
         }
-        for ((x, y) in same) ids[y]?.let { ids[x] = it }
+        for ((x, y) in same) ids[y]?.let { ids[x] = it; val p = map[x]; val q = map[y]; if (p != null && q != null) p.rarer = (q.freq - p.freq).coerceIn(0f, 3f) }
         for (x in SLANG.split(' ')) { val o = map[x]; if (o == null || o.fe < 4.6f) map[x] = W(x, squeeze(x), 4.6f, o?.fh ?: 0f) }
         val list = map.values.filter { it.letters.isNotEmpty() }.sortedByDescending { it.freq }
         val idx = HashMap<Int, ArrayList<W>>()
@@ -140,6 +152,10 @@ object Glide {
         byEnds.putAll(idx)
         val plain = list.filter { it.word.all { ch -> ch in 'a'..'z' } }
         byLen = Array(20) { n -> plain.filter { it.word.length == n }.toTypedArray() }
+        val typed = list.filter { it.keys.all { ch -> ch in 'a'..'z' } }
+        val piles = Array(20) { Array(26) { ArrayList<W>() } }
+        for (w in typed) if (w.keys.length in 1..19) piles[w.keys.length][w.keys[0] - 'a'].add(w)
+        byKeys = Array(20) { n -> Array(26) { piles[n][it].toTypedArray() } }
         common = plain.filter { it.freq >= 4.4f && it.word.length in 5..15 }.toTypedArray()
         // Rarer long words, looked up by first letter: "configurable", "autocorrect".
         rareLong = plain.filter { it.freq >= 2.9f && it.freq < 4.4f && it.word.length in 7..16 }.groupBy { it.word[0] }.mapValues { it.value.toTypedArray() }
@@ -150,7 +166,7 @@ object Glide {
     }
 
     /** How common the rarer of two words is, judged in one language. "ke" and "board" do not belong together. */
-    private fun together(a: String, b: String): Float? {
+    fun together(a: String, b: String): Float? {
         val x = table[a] ?: return null
         val y = table[b] ?: return null
         val e = if (x.fe > 0f && y.fe > 0f) minOf(x.fe, y.fe) - penE else 0f
@@ -300,7 +316,7 @@ object Glide {
     }
 
     /** True when every letter of `w` appears in `c`, counted. */
-    private fun lettersWithin(w: String, c: String): Boolean {
+    fun lettersWithin(w: String, c: String): Boolean {
         val n = IntArray(26)
         for (ch in c) if (ch in 'a'..'z') n[ch - 'a']++
         for (ch in w) { if (ch !in 'a'..'z' || --n[ch - 'a'] < 0) return false }

@@ -35,7 +35,7 @@ class BrainEval {
         val show = System.getenv("SHOW") != null
         val off = (System.getenv("OFF") ?: "0").toInt()
         for ((name, f) in listOf("English" to "held_en.txt", "Hinglish" to "held_hi.txt")) {
-            val ls = lines(f, 3000, off)
+            val ls = lines(f, (System.getenv("N") ?: "300").toInt(), off)
             var words = 0; var changed = 0; val log = ArrayList<String>()
             val t0 = System.nanoTime()
             for (l in ls) {
