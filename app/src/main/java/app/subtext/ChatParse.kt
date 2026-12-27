@@ -114,7 +114,10 @@ object ChatParse {
     private val blockWords = listOf(
         "bank", "wallet", "finance", "authenticator", "password", "keepass", "bitwarden", "1password", "lastpass",
         "dashlane", "crypto", "binance", "coinbase", "revolut", "paypal", "gpay", "paisa", "venmo", "cashapp", "squareup.cash",
-        "payments", "trading", "broker", "otp", "authy"
+        "payments", "trading", "broker", "otp", "authy",
+        // Money apps without any of those words in their package name
+        "com.axis.", "com.sbi.", "hdfc", "icici", "kotak", "paytm", "phonepe", "npci", "bhim", "dreamplug", "mobikwik", "freecharge",
+        "zerodha", "groww", "upstox", "angelbroking", "razorpay", "emiratesnbd", "enbd", "adcb", "mashreq", "transferwise", "monzo", "klarna"
     )
 
     fun blocked(pkg: String?): Boolean {

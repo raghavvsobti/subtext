@@ -386,7 +386,11 @@ class MainActivity : Activity() {
         else button(uc, "Check for updates") { lookForUpdate(true) }
         toggle(uc, "Install updates by itself", "Overnight, while charging on Wi-Fi. Needs Android 12 or later, and one update installed by hand first.", "upd_auto", false)
 
-        val bank = card("Banking apps", "Some banks, like Axis Mobile, refuse to open while any app has accessibility on. Subtext's chat reader uses accessibility, so turn it off before banking and on again after. Subtext never reads banking apps either way.")
+        val alert = card("Seen a security alert?", "Samsung and Google warn about apps with accessibility access. The alert is correct: the chat reader is able to see your screen and scroll a chat.")
+        text(alert, "Subtext uses it for three things: reading the open screen when you tap a button, scrolling up when you tap Open in Claude, and spotting login codes in notifications. Codes stay on your phone.", 13.5f, Color.WHITE, top = 2, bottom = 4)
+        text(alert, "Not comfortable? Tap Remove access on the alert. Typing, autocorrect, emoji and GIFs keep working. For replies, share a screenshot to Subtext.", 13.5f, dim, bottom = 4)
+
+        val bank = card("Banking apps", "Some banks, like Axis Mobile, refuse to open while any app has accessibility on. Subtext's chat reader uses accessibility, so turn it off before banking and on again after. Subtext skips the banking apps it recognises either way.")
         text(bank, "Fastest way: set a shortcut once.", 13.5f, Color.WHITE, true, top = 2, bottom = 4)
         steps(bank, listOf(
             "Open Accessibility settings below, then Installed apps, then Subtext chat reader.",
@@ -814,7 +818,7 @@ class MainActivity : Activity() {
         }
 
         val pr = card("Privacy")
-        text(pr, "Subtext has no server. It reads the screen only when you tap Reply, Decode, Improve or Catch me up. The chat text goes to the AI provider you picked, with your key, and nowhere else. GIF searches go to GIPHY. Subtext stays off in password fields and in banking and password apps. One-tap codes are read on the phone, kept in memory for 10 minutes at most, and never sent anywhere. Suggestions are drafts. You decide what gets sent.\n\nWord list: wordfreq, CC BY-SA 4.0. Emoji list: Unicode.", 13f, dim)
+        text(pr, "Subtext has no server. It reads the screen only when you tap an AI button, such as Reply, Decode or Starters, or Open in Claude. The chat text goes to the AI provider you picked, with your key, and nowhere else. GIF searches go to GIPHY. Subtext stays off in password fields and in the banking and password apps it recognises. One-tap codes from SMS and notifications are read on the phone, kept in memory for 10 minutes at most, and never sent anywhere. Suggestions are drafts. You decide what gets sent.\n\nWord list: wordfreq, CC BY-SA 4.0. Emoji list: Unicode.", 13f, dim)
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {

@@ -55,6 +55,17 @@ class LaunchTest {
         ime.onDestroy()
     }
 
+    @org.junit.Test fun gearOpensTheApp() {
+        val ime = Robolectric.buildService(SubtextIME::class.java).create().get()
+        val v = ime.onCreateInputView()
+        val e = android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT; packageName = "com.example.chat" }
+        ime.onStartInput(e, false); ime.onStartInputView(e, false)
+        views(v).first { it.contentDescription == "Open Subtext settings" }.performClick()
+        val i = org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertEquals("app.subtext.MainActivity", i.component!!.className)
+        ime.onDestroy()
+    }
+
     @org.junit.Test fun emojiSearchShowsResultsAsYouType() {
         val ime = Robolectric.buildService(SubtextIME::class.java).create().get()
         val v = ime.onCreateInputView()

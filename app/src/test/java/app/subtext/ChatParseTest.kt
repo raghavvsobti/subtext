@@ -46,6 +46,8 @@ class ChatParseTest {
     @Test fun blocklist() {
         assertTrue(ChatParse.blocked("com.bigbank.mobile"))
         assertTrue(ChatParse.blocked("com.x8bit.bitwarden"))
+        for (p in listOf("com.axis.mobile", "com.sbi.lotusintouch", "com.snapwork.hdfc", "net.one97.paytm", "com.phonepe.app", "in.org.npci.upiapp")) assertTrue(p, ChatParse.blocked(p))
+        for (p in listOf("com.whatsapp.w4b", "com.instagram.android", "com.bumble.app", "com.google.android.apps.messaging", "com.Slack", "com.linkedin.android")) assertFalse(p, ChatParse.blocked(p))
         assertFalse(ChatParse.blocked("com.whatsapp"))
         assertFalse(ChatParse.blocked("org.telegram.messenger"))
     }

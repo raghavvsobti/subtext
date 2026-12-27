@@ -3,5 +3,5 @@
     <string name="app_name">Subtext</string>
     <string name="share_label">Read chat with Subtext</string>
     <string name="reader_label">Subtext chat reader</string>
-    <string name="reader_desc">Reads the messages visible in the open chat when you tap Reply on the Subtext keyboard. The text goes to the Claude API with your own key to write reply suggestions. Subtext skips password fields and banking apps.</string>
+    <string name="reader_desc">Reads the text on screen when you tap Reply or another AI button on the Subtext keyboard. The text goes to the AI you picked, with your own key. Open in Claude also scrolls the chat to collect messages. It spots login codes in notifications so you can paste them. Codes stay on your phone. Subtext skips password fields and the banking apps it recognises.</string>
 </resources>

@@ -226,6 +226,15 @@ class SubtextIME : InputMethodService() {
             setOnLongClickListener { it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); sizeCard(); true }
         }
         wordRow.addView(barToggle, LinearLayout.LayoutParams(dp(38f), -1))
+        wordRow.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_gear)
+            setColorFilter(skin.dim)
+            val side = dp(6f); val top = dp(11f)
+            setPadding(side, top, side, top)
+            background = pressable(Color.TRANSPARENT, 8f)
+            contentDescription = "Open Subtext settings"
+            setOnClickListener { tick(it); openApp() }
+        }, LinearLayout.LayoutParams(dp(32f), -1))
         wordsBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         wordSlots.clear()
         for (i in 0 until 3) {
@@ -799,7 +808,7 @@ class SubtextIME : InputMethodService() {
             !Store.hasKey(this) -> say("Add your " + p.label + " API key in the Subtext app to get replies.", warn)
             Store.model(this).isEmpty() -> say("Pick a " + p.label + " model in the Subtext app.", warn)
             Store.manual(this) != null -> say("Shared chat loaded. Tap Reply.")
-            ChatReaderService.instance == null -> say("Chat reader is off. Turn it on in the Subtext app, or share a screenshot to Subtext.", warn)
+            // Reader off is a fair choice, so no nagging here. Reply says so when it needs the chat.
             cardRow.childCount == 0 -> say("")
         }
     }
@@ -1192,6 +1201,13 @@ class SubtextIME : InputMethodService() {
     }
 
     /** Copies the last N messages and opens the Claude app with them. Uses no Subtext tokens. */
+    /** Same as tapping the Subtext icon: brings the app back where you left it, or starts it. */
+    private fun openApp() {
+        val i = packageManager.getLaunchIntentForPackage(packageName) ?: Intent(this, MainActivity::class.java)
+        try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); requestHideSelf(0) }
+        catch (e: Exception) { say("Android blocked it. Open Subtext from your app list.", warn) }
+    }
+
     private fun openInClaude() {
         if (secure) return
         val pkg = currentInputEditorInfo?.packageName

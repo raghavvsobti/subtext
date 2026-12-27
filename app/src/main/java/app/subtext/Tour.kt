@@ -302,7 +302,7 @@ class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) 
         title("Turn on replies", "Both steps are optional. Typing works without them.")
         row("1", a.readerOn(), "Allow the chat reader", "Lets Subtext see the open chat when you tap Reply.") { a.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         row("2", Store.hasKey(a) && Store.model(a).isNotEmpty(), "Connect an AI", "Claude, Gemini or Grok, with your own key. You pay them directly.") { end(true) }
-        text(body, "The reader uses Android's accessibility access. It skips password boxes. Some banking apps refuse to open while it is on, so Home has an off switch.", 14f, dim, top = 8)
+        text(body, "The reader uses Android's accessibility access, so your phone will show a security alert about it. Skip it if you prefer: you still get replies from a shared screenshot. It ignores password boxes. Some banking apps refuse to open while it is on, so Home has an off switch.", 14f, dim, top = 8)
         if (!a.readerOn() && Build.VERSION.SDK_INT >= 33) {
             text(body, "See \"Restricted setting\"? Open App info, tap the three dots, choose Allow restricted settings, then try again.", 14f, dim, top = 10, bottom = 10)
             body.addView(press("Open App info", false) { a.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.packageName))) }, LayoutParams(-1, -2))
