@@ -6,11 +6,15 @@ plugins {
 }
 android {
     namespace = "app.subtext"
-    compileSdk = 35
+    val play = providers.gradleProperty("playStore").orNull == "true"
+    compileSdk = if (play) 36 else 35
+    buildFeatures { buildConfig = true }
+    if (play) sourceSets.getByName("release").manifest.srcFile("src/play/AndroidManifest.xml")
     defaultConfig {
         applicationId = "app.subtext"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = if (play) 36 else 34
+        buildConfigField("boolean", "PLAY_STORE", play.toString())
         versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 36   // CI passes 1000 + its run number
         versionName = "5.5"
     }

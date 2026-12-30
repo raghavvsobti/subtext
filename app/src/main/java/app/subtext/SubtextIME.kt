@@ -776,7 +776,7 @@ class SubtextIME : InputMethodService() {
         tool("Formal") { quick("Formal", "Make it polite and professional.") }
         tool("Softer") { quick("Softer", "Make it kinder and less blunt.") }
         tool("Snippets") { snippets() }
-        tool("Reader off") {
+        if (!BuildConfig.PLAY_STORE) tool("Reader off") {
             val r = ChatReaderService.instance
             if (r == null) say("Chat reader is already off.") else { r.turnOff(); say("Chat reader off. Banking apps will stop warning. Turn it back on with your shortcut or in the Subtext app.", good) }
         }
@@ -966,7 +966,7 @@ class SubtextIME : InputMethodService() {
         } else {
             val reader = ChatReaderService.instance
             if (reader == null) {
-                if (needSource) { say("Chat reader is off. Turn it on in the Subtext app, or share a screenshot to Subtext.", warn); return null }
+                if (needSource) { say(if (BuildConfig.PLAY_STORE) "Share a screenshot or chat text to Subtext first." else "Chat reader is off. Turn it on in the Subtext app, or share a screenshot to Subtext.", warn); return null }
             } else {
                 parsed = try { reader.snapshot(pkg) } catch (e: Exception) { null }
                 if (parsed != null && parsed.sided) Store.learn(this, parsed.lines.filter { it.who == Who.ME }.map { it.text })
@@ -1247,7 +1247,7 @@ class SubtextIME : InputMethodService() {
         val manual = Store.manual(this)
         if (manual != null) { deliver(ChatParse.export(ChatParse.fromText(manual), appName, intro), 0); return }
         val reader = ChatReaderService.instance
-        if (reader == null) { say("Chat reader is off. Turn it on in the Subtext app.", warn); return }
+        if (reader == null) { say(if (BuildConfig.PLAY_STORE) "Share chat text to Subtext first." else "Chat reader is off. Turn it on in the Subtext app.", warn); return }
 
         clearCards()
         val id = req

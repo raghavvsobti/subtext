@@ -301,6 +301,7 @@ class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) 
     }
 
     private fun access() {
+        if (BuildConfig.PLAY_STORE) { title("Share on your terms", "Share text or a screenshot to Subtext. No SMS, notification or broad photo access is needed."); return }
         val needs = a.needs(); val left = needs.count { !it.done }
         title(if (left == 0) "Screenshots and codes are on" else "Turn on screenshots and codes", if (left == 0) "They show above the keys when you need them." else "Without these, Subtext has no screenshot or login code to offer. Typing works either way.")
         for ((i, x) in needs.withIndex()) row("${i + 1}", x.done, x.title, x.why) { x.ask() }
@@ -312,6 +313,11 @@ class Tour(private val a: MainActivity, private val finished: (openAi: Boolean) 
     }
 
     private fun readerAndAi() {
+        if (BuildConfig.PLAY_STORE) {
+            title("Turn on replies", "Typing works without AI. Share a screenshot or paste chat text for help.")
+            row("1", Store.hasKey(a) && Store.model(a).isNotEmpty(), "Connect an AI", "Claude, Gemini or Grok, with your own key. You pay them directly.") { end(true) }
+            return
+        }
         title("Turn on replies", "Both steps are optional. Typing works without them.")
         row("1", a.readerOn(), "Allow the chat reader", "Lets Subtext see the open chat when you tap Reply.") { a.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         row("2", Store.hasKey(a) && Store.model(a).isNotEmpty(), "Connect an AI", "Claude, Gemini or Grok, with your own key. You pay them directly.") { end(true) }

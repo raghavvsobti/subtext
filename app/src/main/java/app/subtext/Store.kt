@@ -76,7 +76,7 @@ object Store {
     fun useMemory(c: Context): Boolean = prefs(c).getBoolean("usemem", true)
     fun setUseMemory(c: Context, on: Boolean) = prefs(c).edit().putBoolean("usemem", on).apply()
 
-    fun flag(c: Context, name: String, def: Boolean = true): Boolean = prefs(c).getBoolean(name, def)
+    fun flag(c: Context, name: String, def: Boolean = true): Boolean = if (BuildConfig.PLAY_STORE && name in setOf("otp", "shots", "upd_auto")) false else prefs(c).getBoolean(name, def)
     fun setFlag(c: Context, name: String, on: Boolean) = prefs(c).edit().putBoolean(name, on).apply()
     fun keySize(c: Context): Int = prefs(c).getInt("keysize", 1).coerceIn(0, 2)
     fun setKeySize(c: Context, v: Int) = prefs(c).edit().putInt("keysize", v.coerceIn(0, 2)).apply()

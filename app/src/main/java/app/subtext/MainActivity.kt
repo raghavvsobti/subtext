@@ -275,8 +275,10 @@ class MainActivity : Activity() {
         main = shell
         if (Tour.due(this)) startTour() else { setContentView(shell); render() }
         // An update check must never stop the app from opening.
+        if (!BuildConfig.PLAY_STORE) {
         try { Updater.schedule(this) } catch (e: Exception) { Store.setStr(this, "upd_state", "Daily update checks are off: " + (e.message ?: "").take(80)) }
         if (System.currentTimeMillis() - Updater.checkedAt(this) > 12 * 60 * 60 * 1000L) lookForUpdate(false)
+        }
         asked(intent)
     }
 
@@ -294,7 +296,7 @@ class MainActivity : Activity() {
 
     /** The keyboard sends people here to turn photo access on. */
     private fun asked(i: Intent?) {
-        if (i?.getStringExtra("ask") != "photos") return
+        if (BuildConfig.PLAY_STORE || i?.getStringExtra("ask") != "photos") return
         i.removeExtra("ask")
         if (tour == null) { tab = 2; render() }
         if (!Shots.allowed(this)) askPhotos()
@@ -413,26 +415,27 @@ class MainActivity : Activity() {
         val s1 = imeEnabled(); val s2 = imeSelected(); val s3 = readerOn()
         val s4 = Store.hasKey(this) && Store.model(this).isNotEmpty()
         val needs = needs()
-        val total = 4 + needs.size
-        val doneCount = listOf(s1, s2, s3, s4).count { it } + needs.count { it.done }
+        val total = (if (BuildConfig.PLAY_STORE) 3 else 4) + needs.size
+        val doneCount = (if (BuildConfig.PLAY_STORE) listOf(s1, s2, s4) else listOf(s1, s2, s3, s4)).count { it } + needs.count { it.done }
         val setup = card(if (doneCount == total) "You are all set" else "Setup", "$doneCount of $total steps done")
         step(setup, 1, s1, "Enable the Subtext keyboard", "Opens keyboard settings") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         step(setup, 2, s2, "Switch to Subtext", "Pick Subtext from the keyboard list") { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() }
-        step(setup, 3, s3, "Turn on the chat reader", "Lets Subtext see the open chat when you ask") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        step(setup, 4, s4, "Connect an AI", "Get a " + p.label + " key. The AI tab has the links.") { tab = 1; render() }
+        if (!BuildConfig.PLAY_STORE) step(setup, 3, s3, "Turn on the chat reader", "Lets Subtext see the open chat when you ask") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        step(setup, if (BuildConfig.PLAY_STORE) 3 else 4, s4, "Connect an AI", "Get a " + p.label + " key. The AI tab has the links.") { tab = 1; render() }
         for ((i, x) in needs.withIndex()) step(setup, 5 + i, x.done, x.title, x.why, x.ask)
         if (needs.count { !it.done } > 1) button(setup, "Turn on photos and codes", true) { askAll() }
         if (needs.any { !it.done }) text(setup, "Do not want one of these? Switch the feature off in Typing and it leaves this list.", 12.5f, dim, top = 8)
-        if (s3) button(setup, "Turn off chat reader (for banking apps)") {
+        if (!BuildConfig.PLAY_STORE && s3) button(setup, "Turn off chat reader (for banking apps)") {
             ChatReaderService.instance?.turnOff()
             toast("Chat reader off.")
             render(false)
         }
-        if (!s3 || needs.any { !it.done }) {
+        if (!BuildConfig.PLAY_STORE && (!s3 || needs.any { !it.done })) {
             text(setup, "A step blocked by a \"Restricted setting\" or \"App was denied access\" notice? Open App info, tap the three dots at the top right, choose Allow restricted settings, then try again.", 12.5f, dim, top = 4)
             button(setup, "Open App info") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
         }
 
+        if (!BuildConfig.PLAY_STORE) {
         val up = Updater.known(this)
         val uc = card(if (up != null) "Update to " + up.name else "Updates", "You have version " + Updater.currentName(this) + ". New versions come from Subtext's GitHub releases.")
         if (up != null && up.notes.isNotBlank()) text(uc, up.notes.take(400), 13.5f, Color.WHITE, bottom = 4)
@@ -457,6 +460,10 @@ class MainActivity : Activity() {
         button(bank, "Open Accessibility settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         text(bank, "Without the reader, everything except reading the open chat still works: typing, AI on shared screenshots or pasted chats, GIFs, clipboard, one-tap codes from SMS. The keyboard also has Reader off in its ⋯ More menu.", 12.5f, dim, top = 8)
 
+        } else {
+            card("Updates", "New versions are delivered by Google Play.")
+            card("Private by choice", "Share a screenshot or paste text to Subtext when you want AI help. This build does not read SMS, notifications, or open chats automatically.")
+        }
         val u = Store.usage(this)
         val nf = NumberFormat.getIntegerInstance()
         val aed = Store.aed(this)
@@ -804,6 +811,7 @@ class MainActivity : Activity() {
         toggle(k, "Back to letters after a symbol and space", "", "symback")
         toggle(k, "Sound on key press", "", "sound", false)
 
+        if (!BuildConfig.PLAY_STORE) {
         val oc = card("One-tap codes", "When a verification code arrives, it shows above the keys. Tap it to fill the box. Codes stay on this phone, never go to the AI, and are forgotten after 10 minutes.")
         toggle(oc, "Show codes from SMS and notifications", "", "otp")
         val smsOk = SmsCodes.allowed(this)
@@ -840,6 +848,7 @@ class MainActivity : Activity() {
                 else "Choose Allow all. With Select photos, Android hides every new screenshot from Subtext. Subtext looks only for screenshots from the last 10 minutes.", 12.5f, dim, top = 6)
         }
 
+        }
         val sn = card("Snippets", "Saved lines you send often. One per line. Open them from the ⋯ menu on the keyboard. They use no tokens.")
         field(sn, "", "On my way\nCall you in 5\nMy address is …", Store.str(this, "snippets"), 4) { Store.setStr(this, "snippets", it) }
 
