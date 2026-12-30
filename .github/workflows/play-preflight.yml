@@ -21,11 +21,13 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
       - run: |
           sdkmanager "platforms;android-36"
           echo "PLAY_VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - run: ./gradlew testReleaseUnitTest lintRelease --no-daemon
+      - run: ./gradlew -PplayStore=true testReleaseUnitTest --tests app.subtext.PlayShareConsentTest --no-daemon
       - run: ./gradlew -PplayStore=true compileReleaseKotlin lintRelease --no-daemon
       - name: Build Play bundle
         working-directory: .
