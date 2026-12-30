@@ -617,7 +617,8 @@ class MainActivity : Activity() {
         val t = card("Token saver", "Fewer tokens means lower cost and faster replies.")
         segmented(t, "How much chat to send", listOf("Lean · 8", "Balanced · 14", "Deep · 30"), Store.num(this, "depth", 1)) { Store.setNum(this, "depth", it) }
         text(t, "The number is how many recent messages go to the AI. Lean also trims long messages and style samples.", 12.5f, dim, top = 6, bottom = 4)
-        toggle(t, "Confirm before sending", "Shows what will be sent and a token estimate. Nothing leaves the phone until you tap Send.", "confirm")
+        if (BuildConfig.PLAY_STORE) text(t, "Confirmation before sending to AI is required in the Google Play build.", 13f, dim, top = 8)
+        else toggle(t, "Confirm before sending", "Shows what will be sent and a token estimate. Nothing leaves the phone until you tap Send.", "confirm")
         toggle(t, "Reuse saved answers", "Asking the same thing twice costs zero tokens.", "cache")
         toggle(t, "Remember contacts", "Short notes per chat. Adds a few tokens per reply.", "usemem")
 
